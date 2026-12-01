@@ -54,13 +54,13 @@ const cashOff = (line: ProtoOrder['lines'][number], paymentMethod: ProtoOrder['p
 const freightOff = (line: ProtoOrder['lines'][number]) => line.freightDiscount ?? 0;
 
 /**
- * The cash discount line also carries the freight discount: in Odoo both show as one "ส่วนลดเงินสด"
- * line per set of taxes (on credit orders too, when there is a freight discount). It can go as its own
- * lines only when every discounted line knows its taxes (orders placed before tax ids were stored do
- * not), so the discount lines carry the right VAT.
+ * The cash discount goes as its own end-of-bill lines only when every discounted line knows its taxes
+ * (orders placed before tax ids were stored do not), so the discount lines carry the right VAT.
+ * `includeFreight` (default true): the freight discount rides in the same "ส่วนลดเงินสด" line, used only
+ * when the freight discount cannot go on its own "ส่วนลดค่าขนส่ง" line (no freight product set up).
  */
-export function canSendCashDiscountLine(order: Pick<ProtoOrder, 'lines' | 'paymentMethod'>): boolean {
-  const discounted = order.lines.filter((l) => cashOff(l, order.paymentMethod) > 0 || freightOff(l) > 0);
+export function canSendCashDiscountLine(order: Pick<ProtoOrder, 'lines' | 'paymentMethod'>, includeFreight = true): boolean {
+  const discounted = order.lines.filter((l) => cashOff(l, order.paymentMethod) > 0 || (includeFreight && freightOff(l) > 0));
   return discounted.length > 0 && discounted.every((l) => Array.isArray(l.taxIds));
 }
 
@@ -87,15 +87,16 @@ function discountLinesByTax(lines: ProtoOrder['lines'], amountOf: (line: ProtoOr
 }
 
 /**
- * End-of-bill cash discount lines: one negative line per set of taxes holding the cash discount plus the
- * freight discount, so VAT drops with the discount exactly as on the web bill. The label shows the %
- * only when the set has no freight discount and every line has the same %.
+ * End-of-bill cash discount lines: one negative line per set of taxes holding the cash discount, so VAT
+ * drops with the discount exactly as on the web bill. With `includeFreight` the freight discount is added
+ * to the same line (only when it has no line of its own). The label shows the % only when the set has no
+ * freight discount and every line has the same %.
  */
-function cashDiscountLines(order: Pick<ProtoOrder, 'lines' | 'ref' | 'paymentMethod'>, discount: NonNullable<CashDiscountLine>): Record<string, unknown>[] {
-  return discountLinesByTax(order.lines, (line) => cashOff(line, order.paymentMethod) + freightOff(line)).map((g) => {
+function cashDiscountLines(order: Pick<ProtoOrder, 'lines' | 'ref' | 'paymentMethod'>, discount: NonNullable<CashDiscountLine>, includeFreight: boolean): Record<string, unknown>[] {
+  return discountLinesByTax(order.lines, (line) => cashOff(line, order.paymentMethod) + (includeFreight ? freightOff(line) : 0)).map((g) => {
     const percents = new Set(g.lines.filter((l) => cashOff(l, order.paymentMethod) > 0).map((l) => l.cashDiscountPercent));
     const [percent] = percents;
-    const hasFreight = g.lines.some((l) => freightOff(l) > 0);
+    const hasFreight = includeFreight && g.lines.some((l) => freightOff(l) > 0);
     const label = !hasFreight && percents.size === 1 && percent !== undefined ? `ส่วนลดเงินสด ${percent}%` : 'ส่วนลดเงินสด';
     return {
       product_id: discount.productId,
@@ -107,7 +108,7 @@ function cashDiscountLines(order: Pick<ProtoOrder, 'lines' | 'ref' | 'paymentMet
   });
 }
 
-/** Fallback when no cash discount product is set: end-of-bill freight discount lines on their own product, one per set of taxes. */
+/** End-of-bill freight discount lines on their own "ส่วนลดค่าขนส่ง" product, one per set of taxes. */
 function freightDiscountLines(order: Pick<ProtoOrder, 'lines' | 'ref'> & { carrier?: string }, freight: NonNullable<FreightDiscountLine>): Record<string, unknown>[] {
   return discountLinesByTax(order.lines, (line) => line.freightDiscount ?? 0).map((g) => ({
     product_id: freight.productId,
@@ -121,17 +122,19 @@ function freightDiscountLines(order: Pick<ProtoOrder, 'lines' | 'ref'> & { carri
 /**
  * Maps web order lines to `sale.order.line` values.
  * A line bought in packs (e.g. "มัด 10 เส้น" × 2) goes out in that pack unit with the
- * pack price, so the warehouse sees packs; otherwise base units. When `discount` is given, the cash
- * discount and the freight discount go together as end-of-bill "ส่วนลดเงินสด" lines; otherwise the cash
- * discount is folded into the unit price and the freight discount goes on its own `freight` product
- * (or is folded too). Either way the Odoo total equals what the dealer paid
+ * pack price, so the warehouse sees packs; otherwise base units. The freight discount goes as its own
+ * end-of-bill "ส่วนลดค่าขนส่ง" lines when `freight` is given (else it joins the "ส่วนลดเงินสด" line when
+ * `discount` is given, else it is folded into the unit price). The cash discount goes as end-of-bill
+ * "ส่วนลดเงินสด" lines when `discount` is given, else it is folded into the unit price.
+ * Either way the Odoo total equals what the dealer paid
  * (folding may differ by a few satang from rounding, which then shows as MISMATCH).
  */
 export function buildOrderLines(order: Pick<ProtoOrder, 'lines' | 'paymentMethod'> & { ref?: string; carrier?: string }, discount: CashDiscountLine = null, freight: FreightDiscountLine = null): Record<string, unknown>[] {
-  const asLines = Boolean(discount) && canSendCashDiscountLine(order);
-  const freightAsLines = !asLines && Boolean(freight) && canSendFreightDiscountLine(order);
+  const freightAsLines = Boolean(freight) && canSendFreightDiscountLine(order);
+  const asLines = Boolean(discount) && canSendCashDiscountLine(order, !freightAsLines);
+  const freightInCashLine = asLines && !freightAsLines;
   const products = order.lines.map((line) => {
-    const freightPerUnit = !asLines && !freightAsLines && line.qty > 0 ? (line.freightDiscount ?? 0) / line.qty : 0;
+    const freightPerUnit = !freightInCashLine && !freightAsLines && line.qty > 0 ? (line.freightDiscount ?? 0) / line.qty : 0;
     const net = line.unitPrice - (order.paymentMethod === 'CASH' && !asLines ? line.cashDiscountPerUnit ?? 0 : 0) - freightPerUnit;
     const inPacks = Boolean(line.unitId && line.unitQty && line.qty % line.unitQty === 0);
     const factor = inPacks ? line.qty / line.unitQty! : 1;
@@ -144,7 +147,7 @@ export function buildOrderLines(order: Pick<ProtoOrder, 'lines' | 'paymentMethod
   });
   return [
     ...products,
-    ...(asLines ? cashDiscountLines({ lines: order.lines, ref: order.ref ?? '', paymentMethod: order.paymentMethod }, discount!) : []),
+    ...(asLines ? cashDiscountLines({ lines: order.lines, ref: order.ref ?? '', paymentMethod: order.paymentMethod }, discount!, freightInCashLine) : []),
     ...(freightAsLines ? freightDiscountLines({ lines: order.lines, ref: order.ref ?? '', carrier: order.carrier }, freight!) : []),
   ];
 }
@@ -159,18 +162,17 @@ export async function saleLineTaxField(): Promise<string> {
   return taxFieldCache;
 }
 
-/** Cash discount mode for this order: end-of-bill lines when the Odoo product is set up and the order allows it. */
-async function cashDiscountLineFor(order: ProtoOrder): Promise<CashDiscountLine> {
-  const productId = cashDiscountProductId();
-  if (!productId || !canSendCashDiscountLine(order)) return null;
+/** Freight discount mode for this order: its own end-of-bill lines when the Odoo product is set up and the order allows it. */
+async function freightDiscountLineFor(order: ProtoOrder): Promise<FreightDiscountLine> {
+  const productId = freightDiscountProductId();
+  if (!productId || !canSendFreightDiscountLine(order)) return null;
   return { productId, taxField: await saleLineTaxField() };
 }
 
-/** Freight discount on its own product: only when the cash discount line (which carries it) is not used. */
-async function freightDiscountLineFor(order: ProtoOrder): Promise<FreightDiscountLine> {
-  if (cashDiscountProductId() && canSendCashDiscountLine(order)) return null;
-  const productId = freightDiscountProductId();
-  if (!productId || !canSendFreightDiscountLine(order)) return null;
+/** Cash discount mode for this order: end-of-bill lines when the Odoo product is set up and the order allows it. `freight`: the freight discount has its own line, so the cash line leaves it out. */
+async function cashDiscountLineFor(order: ProtoOrder, freight: FreightDiscountLine): Promise<CashDiscountLine> {
+  const productId = cashDiscountProductId();
+  if (!productId || !canSendCashDiscountLine(order, !freight)) return null;
   return { productId, taxField: await saleLineTaxField() };
 }
 
@@ -248,8 +250,8 @@ export async function pushOrderToOdoo(order: ProtoOrder, partnerId: number): Pro
   if (!so) {
     const salesperson = await salespersonFor(partnerId);
     const carrierId = await carrierIdFor(order);
-    const discount = await cashDiscountLineFor(order);
     const freight = await freightDiscountLineFor(order);
+    const discount = await cashDiscountLineFor(order, freight);
     const created = await odooWrite<number | number[]>('sale.order', 'create', [[{
       partner_id: partnerId,
       user_id: salesperson,

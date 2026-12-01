@@ -271,20 +271,29 @@ describe('freight discount', () => {
     expect(out.map((l) => l.price_unit)).toEqual([4850, 1920, 200]);
   });
 
-  it('goes into the cash discount line when the cash discount product is set (one line, on credit too)', () => {
+  it('is its own "ส่วนลดค่าขนส่ง" line even when the cash discount product is set (no cash line on credit)', () => {
     const cash = { productId: 999, taxField: 'tax_ids' };
     const out = buildOrderLines({ lines, paymentMethod: 'CREDIT', ref: 'WEB-2', carrier: 'รถบริษัท' }, cash, freight);
     expect(out.slice(0, 3).map((l) => l.price_unit)).toEqual([5000, 2000, 200]);
-    expect(out.slice(3)).toEqual([{ product_id: 999, name: 'ส่วนลดเงินสด (ออเดอร์เว็บ WEB-2)', product_uom_qty: 1, price_unit: -920, tax_ids: [[6, 0, [5]]] }]);
+    expect(out.slice(3)).toEqual([{ product_id: 777, name: 'ส่วนลดค่าขนส่ง รถบริษัท (ออเดอร์เว็บ WEB-2)', product_uom_qty: 1, price_unit: -920, tax_ids: [[6, 0, [5]]] }]);
   });
 
-  it('adds the freight discount to the cash discount amount of the same tax set on cash orders', () => {
+  it('keeps the cash discount and the freight discount on separate lines on cash orders', () => {
     const cash = { productId: 999, taxField: 'tax_ids' };
     const withCash = lines.map((l) => ({ ...l, cashDiscountPerUnit: l.productId === 3 ? 4 : 0, cashDiscountPercent: 2 }));
-    const out = buildOrderLines({ lines: withCash, paymentMethod: 'CASH', ref: 'WEB-3' }, cash, freight);
-    expect(out.slice(3)).toEqual([{ product_id: 999, name: 'ส่วนลดเงินสด (ออเดอร์เว็บ WEB-3)', product_uom_qty: 1, price_unit: -1000, tax_ids: [[6, 0, [5]]] }]);
+    const out = buildOrderLines({ lines: withCash, paymentMethod: 'CASH', ref: 'WEB-3', carrier: 'รถบริษัท' }, cash, freight);
+    expect(out.slice(3)).toEqual([
+      { product_id: 999, name: 'ส่วนลดเงินสด 2% (ออเดอร์เว็บ WEB-3)', product_uom_qty: 1, price_unit: -80, tax_ids: [[6, 0, [5]]] },
+      { product_id: 777, name: 'ส่วนลดค่าขนส่ง รถบริษัท (ออเดอร์เว็บ WEB-3)', product_uom_qty: 1, price_unit: -920, tax_ids: [[6, 0, [5]]] },
+    ]);
     const sum = out.reduce((acc, l) => acc + (l.product_uom_qty as number) * (l.price_unit as number), 0);
     expect(sum).toBe(32000 - 1000);
+  });
+
+  it('joins the cash discount line when no freight product is set (older setup)', () => {
+    const cash = { productId: 999, taxField: 'tax_ids' };
+    const out = buildOrderLines({ lines, paymentMethod: 'CREDIT', ref: 'WEB-2', carrier: 'รถบริษัท' }, cash, null);
+    expect(out.slice(3)).toEqual([{ product_id: 999, name: 'ส่วนลดเงินสด (ออเดอร์เว็บ WEB-2)', product_uom_qty: 1, price_unit: -920, tax_ids: [[6, 0, [5]]] }]);
   });
 
   it('folds both into prices when a discounted line has no stored taxes, even with the cash product set', () => {
