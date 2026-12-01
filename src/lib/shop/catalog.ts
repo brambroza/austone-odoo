@@ -1,12 +1,18 @@
+import { getCategoryTypes } from '@/lib/admin/store';
+import type { CategoryTypes } from '@/lib/admin/types';
+import { logger } from '@/lib/logger';
 import { odooBaseUrl, odooSearchRead } from '@/lib/odoo/rpc';
 import { CUSTOMER_MATCH } from '@/lib/odoo/customer-pricing';
 import { shortProvinceName } from '@/lib/provinces';
 import { getCarrier, pickDealerCarrier, listPublishedCarriers, type DeliveryCarrier } from '@/lib/odoo/delivery-carrier';
+import { resolveCategory, summarizeCategories, type CatalogCategory } from './category-types';
 import { computePrice, fromOdooItem, type PriceContext, type PricelistItem } from './price-engine';
 import { normalizeSizeQuery, parseSize, sizeMatches } from './size';
-import { baseUnitLabel, buildUnitIndex, unitsForProduct, type RawUom } from './units';
+import { buildUnitIndex, productBaseUnit, unitsForProduct, type RawUom } from './units';
 import type { CatalogProduct, DealerType } from './types';
 import { isProductVisible, type VisibilityScope } from './visibility';
+
+export { classifyCategory } from './category-types';
 
 type RawProduct = {
   id: number;
@@ -33,12 +39,17 @@ export type Catalog = {
   pricelists: RawPricelist[];
   priceCtx: PriceContext;
   loadedAt: Date;
+  /**
+   * Every Odoo category holding a web-sellable product, including the ones not shown on the web
+   * (for /admin/product-groups). Only set on catalogs loaded from Odoo.
+   */
+  categories?: CatalogCategory[];
 };
 
 const CATALOG_TTL_MS = 5 * 60 * 1000;
 /** Odoo domain for web-sellable products: can be sold, has a category, published on the website. */
 export const PRODUCT_DOMAIN = [['sale_ok', '=', true], ['is_published', '=', true], ['categ_id', '!=', false]];
-const SUFFIX_TO_TYPE: Record<string, DealerType> = { PCR: 'CAR', TBR: 'TRUCK', WH: 'WHEEL' };
+const log = logger('catalog');
 
 let catalogCache: { value: Catalog; expiresAt: number } | null = null;
 let catalogInFlight: Promise<Catalog> | null = null;
@@ -47,11 +58,17 @@ type ReferenceData = { carriers: DeliveryCarrier[]; provinces: Province[] };
 let referenceCache: (ReferenceData & { expiresAt: number }) | null = null;
 let referenceInFlight: Promise<ReferenceData> | null = null;
 
-/** Splits an Odoo category name like `YK-PCR` into brand code and dealer type. */
-export function classifyCategory(categoryName: string): { brand: string; dealerType: DealerType } | null {
-  const [brand, suffix] = categoryName.toUpperCase().split('-');
-  const dealerType = suffix ? SUFFIX_TO_TYPE[suffix] : undefined;
-  return dealerType ? { brand, dealerType } : null;
+/**
+ * The admin's product-group choices per Odoo category. When the settings cannot be read the catalog
+ * still loads with the groups the category names give, so the shop keeps selling tyres and wheels.
+ */
+async function loadCategoryTypes(): Promise<CategoryTypes> {
+  try {
+    return await getCategoryTypes();
+  } catch (error) {
+    log.error('product-group settings unavailable, using category names only', { error });
+    return {};
+  }
 }
 
 /**
@@ -72,7 +89,8 @@ function imageUrlFor(tmplId: number, published: boolean, base: string): string |
 
 /**
  * Loads products, categories and pricelist rules from Odoo (read-only) with a 5-minute cache.
- * Only products published on the website (product tab eCommerce > Published) are listed.
+ * Only products published on the website (product tab eCommerce > Published) are listed, and only
+ * those whose category has a web product group (from its name or set at /admin/product-groups).
  */
 export async function getCatalog(): Promise<Catalog> {
   if (catalogCache && catalogCache.expiresAt > Date.now()) return catalogCache.value;
@@ -84,7 +102,7 @@ export async function getCatalog(): Promise<Catalog> {
 
 /** Performs the actual Odoo reads for the catalog (single-flight via getCatalog). */
 async function loadCatalog(): Promise<Catalog> {
-  const [rawProducts, rawCategories, rawPricelists, rawItems, rawUoms, rawTaxes] = await Promise.all([
+  const [rawProducts, rawCategories, rawPricelists, rawItems, rawUoms, rawTaxes, categoryTypes] = await Promise.all([
     odooSearchRead<RawProduct>('product.product', PRODUCT_DOMAIN,
       ['id', 'product_tmpl_id', 'name', 'default_code', 'list_price', 'categ_id', 'qty_available', 'is_published', 'uom_id', 'uom_ids', 'taxes_id'], { limit: 2000, order: 'default_code asc' }),
     odooSearchRead<RawCategory>('product.category', [], ['id', 'name', 'parent_id'], { limit: 500 }),
@@ -94,6 +112,7 @@ async function loadCatalog(): Promise<Catalog> {
         'price_discount', 'price_surcharge', 'price_round', 'price_min_margin', 'price_max_margin', 'base', 'base_pricelist_id', 'date_start', 'date_end'], { limit: 5000 }),
     odooSearchRead<RawUom>('uom.uom', [], ['id', 'name', 'relative_factor', 'relative_uom_id'], { limit: 500 }).catch(() => [] as RawUom[]),
     odooSearchRead<RawTax>('account.tax', [['type_tax_use', '=', 'sale']], ['id', 'amount', 'amount_type', 'price_include'], { limit: 200 }),
+    loadCategoryTypes(),
   ]);
   const taxIndex = new Map(rawTaxes.map((t) => [t.id, t]));
   const unitIndex = buildUnitIndex(rawUoms);
@@ -109,8 +128,9 @@ async function loadCatalog(): Promise<Catalog> {
   const products: CatalogProduct[] = [];
   for (const raw of rawProducts) {
     if (!raw.categ_id) continue;
-    const classified = classifyCategory(raw.categ_id[1]);
+    const classified = resolveCategory(raw.categ_id[0], raw.categ_id[1], categoryTypes);
     if (!classified) continue;
+    const baseUnit = productBaseUnit(classified.dealerType, raw.uom_id ? raw.uom_id[1] : null);
     products.push({
       id: raw.id,
       tmplId: raw.product_tmpl_id[0],
@@ -124,14 +144,14 @@ async function loadCatalog(): Promise<Catalog> {
       size: parseSize(raw.name),
       qtyAvailable: raw.qty_available,
       imageUrl: imageUrlFor(raw.product_tmpl_id[0], raw.is_published, imageBase),
-      baseUnit: baseUnitLabel(classified.dealerType),
-      units: unitsForProduct(classified.dealerType, raw.uom_id ? raw.uom_id[0] : 0, raw.uom_ids || [], unitIndex),
+      baseUnit,
+      units: unitsForProduct(classified.dealerType, raw.uom_id ? raw.uom_id[0] : 0, raw.uom_ids || [], unitIndex, baseUnit),
       ...vatFromTaxes(raw.taxes_id ?? [], taxIndex),
       taxIds: raw.taxes_id ?? [],
     });
   }
 
-  const value: Catalog = { products, pricelists: rawPricelists, priceCtx: { itemsByPricelist, categoryParents }, loadedAt: new Date() };
+  const value: Catalog = { products, pricelists: rawPricelists, priceCtx: { itemsByPricelist, categoryParents }, loadedAt: new Date(), categories: summarizeCategories(rawProducts) };
   catalogCache = { value, expiresAt: Date.now() + CATALOG_TTL_MS };
   return value;
 }
@@ -202,7 +222,7 @@ export function baht(value: number): string {
 
 /** Suggested default order quantity per product family. */
 export function defaultQty(type: DealerType): number {
-  return { CAR: 4, TRUCK: 2, WHEEL: 1 }[type];
+  return { CAR: 4, TRUCK: 2, WHEEL: 1, OTHER: 1 }[type];
 }
 
 export type Partner = {

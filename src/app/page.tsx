@@ -18,7 +18,7 @@ import { AboutAustone } from '@/components/landing/about-austone';
 import { WarrantySection } from '@/components/landing/warranty-section';
 import { isUploadedImage } from '@/lib/landing/cms';
 import { getLandingContent } from '@/lib/landing/repo';
-import { listBrands, loadPublicCatalog } from '@/lib/shop/public-catalog';
+import { listBrands, loadPublicCatalog, publicProducts } from '@/lib/shop/public-catalog';
 import { listPromotions } from '@/lib/admin/store';
 import { buildSizeOptions } from '@/lib/shop/size-options';
 import { ORDER_STATUS_FLOW, ORDER_STATUS_LABELS } from '@/lib/shop/types';
@@ -56,7 +56,7 @@ export default async function LandingPage() {
   const promotions = saved.length ? saved.filter((p) => p.active).map(({ title, body, image, from, to, href }) => ({ title, body, image, from, to, href })) : PROMOTIONS;
   const [catalog, content] = await Promise.all([loadPublicCatalog(), getLandingContent()]);
   const { hero, trust, brands, categories, banners, demo, features, steps, testimonials, faq, register } = content;
-  const sizeOptions = catalog ? buildSizeOptions(catalog.products) : [];
+  const sizeOptions = catalog ? buildSizeOptions(publicProducts(catalog)) : [];
   const brandOptions = catalog ? listBrands(catalog) : [];
   return (
     <LandingMotion>

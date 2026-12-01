@@ -13,13 +13,14 @@ import { createDealerFromPartner } from '@/lib/dealers/from-odoo';
 import { deleteDealer, findDealerByPartnerId } from '@/lib/dealers/repo';
 import { findClaimablePartner, normalizeTaxId } from '@/lib/odoo/partner-claim';
 import { normalizeThaiPhone } from '@/lib/shop/shipping';
-import { DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, type DealerType } from '@/lib/shop/types';
 import { RATE_LIMITS, clientIp, hitRateLimit, retryHint } from '@/lib/security/rate-limit';
 import { verifyTurnstile } from '@/lib/security/turnstile';
 
 export type ActivateResult = { ok: false; message: string; field?: string; attempt: number } | null;
 
-const DEALER_TYPES = Object.keys(DEALER_TYPE_LABELS) as DealerType[];
+/** Families a shop may pick for itself; "อื่นๆ" is only granted by an admin. */
+const DEALER_TYPES = [...CORE_DEALER_TYPES];
 
 const schema = z.object({
   taxId: z.string().transform((v, ctx) => normalizeTaxId(v) ?? (ctx.addIssue({ code: 'custom', message: 'เลขผู้เสียภาษีต้องมี 13 หลัก' }), z.NEVER)),

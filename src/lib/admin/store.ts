@@ -10,16 +10,18 @@ import { randomUUID } from 'node:crypto';
  */
 import { db } from '@/lib/db/client';
 import { unwrap } from '@/lib/db/rows';
+import { sanitizeCategoryTypes } from '@/lib/shop/category-types';
 import { cleanFreightRates, type FreightDiscounts, type FreightRates } from '@/lib/shop/freight';
 import type { DealerTier } from '@/lib/shop/types';
-import type { AdminPromotion, CashPair, CashPercent, CustomerGroup, ProductCashDiscount, DealerAssignment, PriceBook, PriceZone } from './types';
+import type { AdminPromotion, CashPair, CashPercent, CategoryTypeSetting, CategoryTypes, CustomerGroup, ProductCashDiscount, DealerAssignment, PriceBook, PriceZone } from './types';
 
 /**
  * `groupMembers` maps a dealer id (DB) to its customer group id; a dealer is in at most one group.
  * `productCashDiscounts` is keyed by Odoo product template id.
  * `freightDiscounts` is keyed by Odoo `delivery.carrier` id.
+ * `categoryTypes` is keyed by Odoo `product.category` id (web product group chosen by an admin).
  */
-export type AdminShape = { zones: PriceZone[]; books: PriceBook[]; dealers: DealerAssignment[]; cashPairs: CashPair[]; cashPercents: CashPercent[]; productCashDiscounts: Record<string, ProductCashDiscount>; groups: CustomerGroup[]; groupMembers: Record<string, string>; promotions: AdminPromotion[]; freightDiscounts: FreightDiscounts };
+export type AdminShape = { zones: PriceZone[]; books: PriceBook[]; dealers: DealerAssignment[]; cashPairs: CashPair[]; cashPercents: CashPercent[]; productCashDiscounts: Record<string, ProductCashDiscount>; groups: CustomerGroup[]; groupMembers: Record<string, string>; promotions: AdminPromotion[]; freightDiscounts: FreightDiscounts; categoryTypes: CategoryTypes };
 
 const ROW_ID = 'main';
 const MAX_ATTEMPTS = 5;
@@ -38,6 +40,7 @@ export function normalizeAdmin(input: Partial<AdminShape> | null | undefined): A
     groupMembers: input?.groupMembers ?? {},
     promotions: input?.promotions ?? [],
     freightDiscounts: input?.freightDiscounts ?? {},
+    categoryTypes: sanitizeCategoryTypes(input?.categoryTypes),
   };
   if (!data.zones.some((z) => z.isDefault)) data.zones.unshift({ ...DEFAULT_ZONE });
   return data;
@@ -375,6 +378,30 @@ export function setFreightRates(carrierIds: number | number[], rates: FreightRat
     }
     data.freightDiscounts = next;
     return clean;
+  });
+}
+
+// ---------- product groups (Odoo category → web family) ----------
+
+/** Web product group chosen per Odoo category id; categories without an entry follow their name suffix. */
+export async function getCategoryTypes(): Promise<CategoryTypes> {
+  return (await getAdminSnapshot()).categoryTypes;
+}
+
+/**
+ * Saves the choice of several categories at once: a value sets it, `null` drops it (the category
+ * goes back to the family its name gives). Categories not listed are left alone.
+ * Returns the full map after the change.
+ */
+export function setCategoryTypes(changes: Record<string, CategoryTypeSetting | null>): Promise<CategoryTypes> {
+  return mutate((data) => {
+    const next: CategoryTypes = { ...data.categoryTypes };
+    for (const [categoryId, value] of Object.entries(changes)) {
+      if (value === null) delete next[categoryId];
+      else next[categoryId] = value;
+    }
+    data.categoryTypes = sanitizeCategoryTypes(next);
+    return data.categoryTypes;
   });
 }
 

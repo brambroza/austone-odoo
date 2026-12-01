@@ -5,9 +5,9 @@ import Link from 'next/link';
 import { Eye, EyeOff } from 'lucide-react';
 import { activateOdooDealerAction, type ActivateResult } from '@/app/activate/actions';
 import { TurnstileWidget } from '@/components/security/turnstile-widget';
-import { DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
 
-const TYPES = Object.entries(DEALER_TYPE_LABELS) as [DealerType, string][];
+const TYPES = CORE_DEALER_TYPES.map((type): [DealerType, string] => [type, DEALER_TYPE_LABELS[type]]);
 
 /** Existing Odoo customer opens its web account: tax id + phone on file, product families, then the owner login. */
 export function ActivateForm() {

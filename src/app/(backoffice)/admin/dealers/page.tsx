@@ -15,7 +15,7 @@ import { PROVINCES } from '@/lib/provinces';
 import { baht, getPartners, shortProvince } from '@/lib/shop/catalog';
 import { webCreditUsed } from '@/lib/shop/credit';
 import { listOpenCreditOrders } from '@/lib/shop/store';
-import { DEALER_TIER_LABELS, DEALER_TYPE_LABELS, type DealerTier, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, DEALER_TIER_LABELS, DEALER_TYPE_LABELS, DEALER_TYPES, type DealerTier, type DealerType } from '@/lib/shop/types';
 import { DealerAvatar } from '@/components/shop/dealer-avatar';
 import { UrlDrawer } from '@/components/admin/url-drawer';
 import { ExportMenu } from '@/components/admin/export-menu';
@@ -33,7 +33,7 @@ import { cn } from '@/lib/utils';
 import { updateOdooCustomerAction } from '../customer-actions';
 import { createDealerAction, createDealerUserAction, openAsDealerAction, pullOdooCreditLimitAction, resetPasswordAction, syncDealersWithOdooAction, toggleUserActiveAction, updateDealerAction } from '../dealer-actions';
 
-const TYPES = Object.keys(DEALER_TYPE_LABELS) as DealerType[];
+const TYPES = DEALER_TYPES;
 const TIERS = Object.keys(DEALER_TIER_LABELS) as DealerTier[];
 const STATUS = { PENDING: 'รออนุมัติ', ACTIVE: 'ใช้งาน', SUSPENDED: 'ระงับ' } as const;
 type Status = keyof typeof STATUS;
@@ -535,7 +535,7 @@ function TypePricelistFields({ saved, savedPercents, pricelists }: { saved: Part
     <fieldset className="md:col-span-2">
       <legend className="text-xs font-medium">กลุ่มราคาตามประเภทสินค้า</legend>
       <div className="mt-1 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        {TYPES.map((t) => {
+        {CORE_DEALER_TYPES.map((t) => {
           const current = saved[t];
           const missing = current && !pricelists.some((p) => p.id === current);
           return (
@@ -557,7 +557,7 @@ function TypePricelistFields({ saved, savedPercents, pricelists }: { saved: Part
           );
         })}
       </div>
-      <p className="mt-1 text-[11px] text-muted-foreground">ช่อง % = ส่วนลดเงินสดเมื่อร้านจ่ายสด (ทั้งเครดิตและเงินสด) ใช้ก่อนทุกค่า · ว่าง = ใช้ค่าที่ตั้งรายสินค้า (หน้าส่วนลดเงินสด) แล้วจึงใช้ % ของ pricelist · 0 = ไม่ให้ส่วนลดกลุ่มนี้</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">ช่อง % = ส่วนลดเงินสดเมื่อร้านจ่ายสด (ทั้งเครดิตและเงินสด) ใช้ก่อนทุกค่า · ว่าง = ใช้ค่าที่ตั้งรายสินค้า (หน้าส่วนลดเงินสด) แล้วจึงใช้ % ของ pricelist · 0 = ไม่ให้ส่วนลดกลุ่มนี้ · กลุ่ม “{DEALER_TYPE_LABELS.OTHER}” ใช้กลุ่มราคาหลักของร้านเสมอ</p>
     </fieldset>
   );
 }

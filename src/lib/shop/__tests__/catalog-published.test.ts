@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rpc = vi.hoisted(() => ({ odooSearchRead: vi.fn(), odooBaseUrl: vi.fn() }));
 vi.mock('@/lib/odoo/rpc', () => rpc);
+// The catalog also reads the admin's product-group settings; none are set here.
+vi.mock('@/lib/admin/store', () => ({ getCategoryTypes: async () => ({}) }));
 
 const { getCatalog, clearCatalogCache, PRODUCT_DOMAIN } = await import('@/lib/shop/catalog');
 

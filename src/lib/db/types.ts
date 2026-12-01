@@ -6,7 +6,7 @@
 export type OdooSyncStatus = 'LocalOnly' | 'Syncing' | 'Synced' | 'Failed';
 export type ApprovalStatus = 'Draft' | 'Approved';
 export type Role = 'SUPER_ADMIN' | 'ADMIN' | 'SALES' | 'WAREHOUSE' | 'DEALER_OWNER' | 'DEALER_STAFF';
-export type DealerType = 'CAR' | 'TRUCK' | 'MOTORCYCLE' | 'BATTERY' | 'WHEEL';
+export type DealerType = 'CAR' | 'TRUCK' | 'MOTORCYCLE' | 'BATTERY' | 'WHEEL' | 'OTHER';
 export type DealerTier = 'S' | 'M' | 'L';
 export type DealerStatus = 'PENDING' | 'ACTIVE' | 'SUSPENDED';
 export type LeadStatus = 'NEW' | 'CONTACTED' | 'APPROVED' | 'REJECTED';

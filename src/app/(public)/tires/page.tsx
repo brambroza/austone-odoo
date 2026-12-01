@@ -5,7 +5,7 @@ import { ArrowRight } from 'lucide-react';
 import { SizeSearch } from '@/components/shop/size-search';
 import { SEO_SIZES, brandLogo, sizeSlug } from '@/lib/landing-content';
 import { listBrands, loadPublicCatalog, parseDealerType, publicSearch } from '@/lib/shop/public-catalog';
-import { DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
 import { SITE, absoluteUrl, breadcrumbJsonLd } from '@/lib/seo';
 import { CatalogUnavailable, Crumbs, PublicResults } from './_shared';
 
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   alternates: { canonical: absoluteUrl('/tires') },
 };
 
-const TYPES = Object.entries(DEALER_TYPE_LABELS) as [DealerType, string][];
+const TYPES = CORE_DEALER_TYPES.map((type): [DealerType, string] => [type, DEALER_TYPE_LABELS[type]]);
 
 /** Public catalog home: size search, product families, popular sizes, brands. */
 export default async function TiresPage({ searchParams }: { searchParams: Promise<{ type?: string }> }) {

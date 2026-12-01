@@ -5,10 +5,10 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronDown, LogIn, Menu, Phone, Search, X } from 'lucide-react';
 import { SITE } from '@/lib/seo';
-import { DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, DEALER_TYPE_LABELS } from '@/lib/shop/types';
 import { BrandWordmark } from '@/components/landing/brand-logo';
 
-const CATEGORY_LINKS = (Object.entries(DEALER_TYPE_LABELS) as [DealerType, string][]).map(([value, label]) => ({ href: `/tires?type=${value}`, label }));
+const CATEGORY_LINKS = CORE_DEALER_TYPES.map((type) => ({ href: `/tires?type=${type}`, label: DEALER_TYPE_LABELS[type] }));
 
 const NAV: { href: string; label: string; children?: { href: string; label: string }[] }[] = [
   { href: '/', label: 'หน้าแรก' },

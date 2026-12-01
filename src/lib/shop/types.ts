@@ -2,11 +2,12 @@ import type { CustomerGroup, PriceBook, ProductCashDiscount } from '@/lib/admin/
 import type { ThaiAddress } from '@/lib/thai-address';
 
 /**
- * Product family a dealer is allowed to buy, derived from the Odoo category suffix.
- * AUSTONE sells only car tyres, truck tyres and wheels; the DB enum still holds the old
+ * Product family a dealer is allowed to buy. CAR / TRUCK / WHEEL come from the Odoo category suffix
+ * (or the admin's choice at /admin/product-groups); OTHER holds categories outside that naming
+ * (e.g. `PD`) that an admin put on the web by hand. The DB enum still holds the old
  * MOTORCYCLE / BATTERY values, but the app drops them everywhere (catalog, forms, filters).
  */
-export type DealerType = 'CAR' | 'TRUCK' | 'WHEEL';
+export type DealerType = 'CAR' | 'TRUCK' | 'WHEEL' | 'OTHER';
 
 export type DealerTier = 'S' | 'M' | 'L';
 
@@ -14,7 +15,23 @@ export const DEALER_TYPE_LABELS: Record<DealerType, string> = {
   CAR: 'ยางรถยนต์',
   TRUCK: 'ยางรถบรรทุก',
   WHEEL: 'กระทะล้อ',
+  OTHER: 'อื่นๆ',
 };
+
+/** Every family, in display order. */
+export const DEALER_TYPES: readonly DealerType[] = ['CAR', 'TRUCK', 'WHEEL', 'OTHER'];
+
+/**
+ * Tyre and wheel families: the only ones on public pages and sign-up forms, and the only ones with
+ * their own pricelist, cash %, price-book % and freight discount. OTHER is sold to dealers an admin
+ * ticked it for, at the dealer's main pricelist.
+ */
+export const CORE_DEALER_TYPES: readonly DealerType[] = ['CAR', 'TRUCK', 'WHEEL'];
+
+/** True for a tyre / wheel family (see `CORE_DEALER_TYPES`). */
+export function isCoreDealerType(type: unknown): type is DealerType {
+  return CORE_DEALER_TYPES.includes(type as DealerType);
+}
 
 export const DEALER_TIER_LABELS: Record<DealerTier, string> = { S: 'ดีลเลอร์เล็ก', M: 'ดีลเลอร์กลาง', L: 'ดีลเลอร์ใหญ่' };
 

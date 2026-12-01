@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { passwordProblem } from '@/lib/auth/password';
 import { PROVINCES } from '@/lib/provinces';
 import { addressFromForm, normalizeThaiPhone, thaiAddressSchema } from '@/lib/shop/shipping';
-import { DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, type DealerType } from '@/lib/shop/types';
 import { normalizeTaxId, taxIdProblem } from '@/lib/tax-id';
 
-const DEALER_TYPES = Object.keys(DEALER_TYPE_LABELS) as DealerType[];
+/** Families an applicant may pick; "อื่นๆ" is only granted by an admin. */
+const DEALER_TYPES = [...CORE_DEALER_TYPES];
 
 /** Thai mobile/landline: 9-10 digits, optional dashes or spaces. */
 const PHONE_RE = /^0\d{1,2}[- ]?\d{3}[- ]?\d{3,4}$/;

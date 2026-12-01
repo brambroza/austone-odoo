@@ -11,10 +11,11 @@ import { PROVINCES } from '@/lib/provinces';
 import { RATE_LIMITS, hitRateLimit } from '@/lib/security/rate-limit';
 import { shortProvince } from '@/lib/shop/catalog';
 import { normalizeThaiPhone } from '@/lib/shop/shipping';
-import { DEALER_TYPE_LABELS } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES } from '@/lib/shop/types';
 import { createDealer, findDealerByPartnerId, findDealerByTaxId, getDealer, updateDealer } from './repo';
 
-const ALL_TYPES = Object.keys(DEALER_TYPE_LABELS) as DealerType[];
+/** Families a new dealer gets by default: tyres and wheels. "อื่นๆ" is ticked by an admin per dealer. */
+const ALL_TYPES: DealerType[] = [...CORE_DEALER_TYPES];
 
 function isUniqueViolation(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === '23505';

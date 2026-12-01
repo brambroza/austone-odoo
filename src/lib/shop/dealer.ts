@@ -7,7 +7,7 @@ import type { Dealer } from '@/lib/db/types';
 import { formatThaiAddress, parseThaiAddress } from '@/lib/thai-address';
 import { getPartner } from './catalog';
 import { AVATAR_NAME } from './uploads';
-import type { CatalogProduct, DealerProfile, DealerTier, DealerType, TypeCashPercents, TypePricelists } from './types';
+import { CORE_DEALER_TYPES, DEALER_TYPES, type CatalogProduct, type DealerProfile, type DealerTier, type DealerType, type TypeCashPercents, type TypePricelists } from './types';
 import { isProductVisible, type VisibilityScope } from './visibility';
 
 /** Cookie used by back-office staff to browse the shop as a specific dealer (impersonation). */
@@ -31,25 +31,28 @@ export const DEFAULT_PROFILE: DealerProfile = {
   avatarFile: null,
 };
 
-const VALID_TYPES: DealerType[] = ['CAR', 'TRUCK', 'WHEEL'];
+/** Families a dealer may be allowed to buy. */
+const VALID_TYPES: readonly DealerType[] = DEALER_TYPES;
+/** Families that can carry their own pricelist and cash %; "อื่นๆ" always uses the dealer's main pricelist. */
+const PRICED_TYPES: readonly DealerType[] = CORE_DEALER_TYPES;
 const VALID_TIERS: DealerTier[] = ['S', 'M', 'L'];
 
-/** Keeps only known families mapped to positive integer pricelist ids. */
+/** Keeps only tyre / wheel families mapped to positive integer pricelist ids. */
 export function sanitizeTypePricelists(input: unknown): TypePricelists {
   const out: TypePricelists = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
-  for (const type of VALID_TYPES) {
+  for (const type of PRICED_TYPES) {
     const id = Number((input as Record<string, unknown>)[type]);
     if (Number.isInteger(id) && id > 0) out[type] = id;
   }
   return out;
 }
 
-/** Keeps only known families mapped to a cash discount % from 0 to 50 (0 = no discount). */
+/** Keeps only tyre / wheel families mapped to a cash discount % from 0 to 50 (0 = no discount). */
 export function sanitizeTypeCashPercents(input: unknown): TypeCashPercents {
   const out: TypeCashPercents = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
-  for (const type of VALID_TYPES) {
+  for (const type of PRICED_TYPES) {
     const raw = (input as Record<string, unknown>)[type];
     if (raw === null || raw === undefined || raw === '') continue;
     const percent = Number(raw);

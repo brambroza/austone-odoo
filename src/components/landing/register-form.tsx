@@ -6,9 +6,9 @@ import { CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { registerDealerAction, type RegisterResult } from '@/app/actions/register-dealer';
 import { ThaiAddressFields } from '@/components/shop/thai-address-fields';
 import { TurnstileWidget } from '@/components/security/turnstile-widget';
-import { DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
 
-const TYPES = Object.entries(DEALER_TYPE_LABELS) as [DealerType, string][];
+const TYPES = CORE_DEALER_TYPES.map((type): [DealerType, string] => [type, DEALER_TYPE_LABELS[type]]);
 const field = 'mt-1 w-full rounded-xl border border-[var(--lp-line)] bg-white px-3 py-3 text-base outline-none placeholder:text-[var(--lp-muted)] focus:border-[var(--lp-accent)] aria-[invalid=true]:border-red-500 disabled:bg-neutral-100 disabled:opacity-70';
 const label = 'text-sm font-medium';
 const section = 'text-base font-bold sm:col-span-2';

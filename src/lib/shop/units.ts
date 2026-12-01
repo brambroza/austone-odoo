@@ -6,9 +6,19 @@ export type SaleUnit = { id: number; name: string; factor: number };
 /** Raw `uom.uom` row as read from Odoo 19 (packaging-style units are relative to another unit). */
 export type RawUom = { id: number; name: string; relative_factor: number; relative_uom_id: [number, string] | false };
 
-/** Thai label for the base unit of each product family. */
+/**
+ * Thai label for the base unit of each product family. "อื่นๆ" mixes kinds of products, so its
+ * products carry their own Odoo unit name (see the catalog loader); `ชิ้น` is only the fallback.
+ */
 export function baseUnitLabel(type: DealerType): string {
-  return type === 'WHEEL' ? 'วง' : 'เส้น';
+  if (type === 'WHEEL') return 'วง';
+  return type === 'OTHER' ? 'ชิ้น' : 'เส้น';
+}
+
+/** Base unit label of one product: the product's own Odoo unit for "อื่นๆ", else the family label. */
+export function productBaseUnit(type: DealerType, odooUnitName: string | null | undefined): string {
+  const own = type === 'OTHER' ? odooUnitName?.trim() : '';
+  return own || baseUnitLabel(type);
 }
 
 /** Resolves every Odoo unit to an absolute factor against its root unit (e.g. มัด 3 เส้น → 3). */
@@ -29,11 +39,11 @@ export function buildUnitIndex(rows: readonly RawUom[]): Map<number, SaleUnit> {
 }
 
 /**
- * Units offered for one product: the base unit first (renamed to the Thai label),
- * then any extra sale units from `uom_ids`, smallest pack first.
+ * Units offered for one product: the base unit first (renamed to the Thai label, or `baseLabel`
+ * when given), then any extra sale units from `uom_ids`, smallest pack first.
  */
-export function unitsForProduct(type: DealerType, baseUomId: number, extraUomIds: readonly number[], index: Map<number, SaleUnit>): SaleUnit[] {
-  const base: SaleUnit = { id: baseUomId, name: baseUnitLabel(type), factor: 1 };
+export function unitsForProduct(type: DealerType, baseUomId: number, extraUomIds: readonly number[], index: Map<number, SaleUnit>, baseLabel: string = baseUnitLabel(type)): SaleUnit[] {
+  const base: SaleUnit = { id: baseUomId, name: baseLabel, factor: 1 };
   const extras = extraUomIds
     .map((id) => index.get(id))
     .filter((u): u is SaleUnit => Boolean(u) && u!.id !== baseUomId && u!.factor > 1)

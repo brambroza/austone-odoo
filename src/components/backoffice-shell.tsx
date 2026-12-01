@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useRef, useState } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
-import { BarChart3, Gauge, History, LayoutDashboard, Megaphone, Menu, PanelLeftClose, PanelLeftOpen, MapPinned, Tags, Store, Inbox, Smartphone, UserPlus, ShieldCheck, LogOut, UsersRound, TicketPercent, BadgePercent, Truck, UserRound, KeyRound, ChevronDown, Plug, Coins, LayoutTemplate } from 'lucide-react';
+import { BarChart3, Boxes, Gauge, History, LayoutDashboard, Megaphone, Menu, PanelLeftClose, PanelLeftOpen, MapPinned, Tags, Store, Inbox, Smartphone, UserPlus, ShieldCheck, LogOut, UsersRound, TicketPercent, BadgePercent, Truck, UserRound, KeyRound, ChevronDown, Plug, Coins, LayoutTemplate } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { SIDEBAR_COOKIE } from '@/lib/backoffice-ui';
 import { AdminMotion } from '@/components/admin/admin-motion';
@@ -27,6 +27,7 @@ const NAV_ITEMS: { href: string; label: string; icon: typeof LayoutDashboard; gr
   { href: '/admin/dealers', label: 'ดีลเลอร์ / ลูกค้า Odoo', icon: Store },
   { href: '/admin/leads', label: 'ใบสมัครดีลเลอร์', icon: UserPlus },
   { href: '/admin/groups', label: 'กลุ่มลูกค้า', icon: UsersRound, adminOnly: true },
+  { href: '/admin/product-groups', label: 'กลุ่มสินค้า', icon: Boxes, adminOnly: true },
   { href: '/admin/zones', label: 'โซนราคา', icon: MapPinned, adminOnly: true },
   { href: '/admin/prices', label: 'ตารางราคา', icon: Tags, adminOnly: true },
   { href: '/admin/cash-discounts', label: 'ส่วนลดเงินสด', icon: BadgePercent, adminOnly: true },

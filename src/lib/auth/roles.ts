@@ -79,7 +79,7 @@ export const PERMISSIONS = [
   { key: 'lead.view', group: 'งานประจำวัน', label: 'ดูใบสมัครดีลเลอร์และบันทึกว่าติดต่อแล้ว', roles: ALL_STAFF },
   { key: 'dealer.manage', group: 'ดีลเลอร์', label: 'อนุมัติใบสมัคร สร้าง/แก้ไขดีลเลอร์ วงเงิน และราคาต่อลูกค้า', roles: ADMINS },
   { key: 'dealer.users', group: 'ดีลเลอร์', label: 'สร้างบัญชีผู้ใช้ร้านและรีเซ็ตรหัสผ่านร้าน', roles: ADMINS },
-  { key: 'settings.pricing', group: 'ตั้งค่า', label: 'กลุ่มลูกค้า โซนราคา และตารางราคา', roles: ADMINS },
+  { key: 'settings.pricing', group: 'ตั้งค่า', label: 'กลุ่มลูกค้า กลุ่มสินค้า โซนราคา และตารางราคา', roles: ADMINS },
   { key: 'settings.commerce', group: 'ตั้งค่า', label: 'คูปอง การจัดส่ง และโปรโมชันหน้าแรก', roles: ADMINS },
   { key: 'settings.system', group: 'ตั้งค่า', label: 'การเชื่อมต่อ Odoo และ LINE', roles: ADMINS },
   { key: 'audit.view', group: 'ตั้งค่า', label: 'ดูประวัติการแก้ไข (audit log)', roles: ADMINS },

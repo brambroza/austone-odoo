@@ -15,7 +15,7 @@ import { pricelistNameFor } from '@/lib/admin/dry-run';
 import { listHref, paginate } from '@/lib/admin/list';
 import { baht, getCatalog, priceFor, searchProducts, shortProvince } from '@/lib/shop/catalog';
 import { priceFromBook } from '@/lib/shop/pricing';
-import { DEALER_TIER_LABELS, DEALER_TYPE_LABELS, type DealerTier, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, DEALER_TIER_LABELS, DEALER_TYPE_LABELS, type DealerTier, type DealerType } from '@/lib/shop/types';
 import { cn } from '@/lib/utils';
 import { approveBookAction, clearEntriesAction, dryRunAction, importByTypeAction, importPricesAction, openBookAction, rejectBookAction, republishBookAction, saveBookSettingsAction, saveCashPairsAction, saveGridAction, submitBookAction } from '../actions';
 
@@ -28,11 +28,14 @@ const STATUS_BADGE = {
 } as const;
 /** Guess which existing Odoo pricelist seeds each product family (by name). */
 function guessPricelist(pricelists: { id: number; name: string }[], type: DealerType): number | undefined {
-  const pattern = { CAR: /PCR/i, TRUCK: /TBR/i, WHEEL: /ล้อ|wheel/i }[type];
+  const patterns: Partial<Record<DealerType, RegExp>> = { CAR: /PCR/i, TRUCK: /TBR/i, WHEEL: /ล้อ|wheel/i };
+  const pattern = patterns[type];
+  if (!pattern) return undefined;
   return pricelists.find((p) => pattern.test(p.name) && /cash/i.test(p.name))?.id ?? pricelists.find((p) => pattern.test(p.name))?.id;
 }
 const TIERS: DealerTier[] = ['S', 'M', 'L'];
-const TYPES = Object.keys(DEALER_TYPE_LABELS) as DealerType[];
+/** Price books cover tyres and wheels only; "อื่นๆ" is sold at the dealer's main Odoo pricelist. */
+const TYPES = CORE_DEALER_TYPES;
 
 /**
  * Price master: zone × tier grid (the navigation), each book opens in a drawer with import from Odoo pricelist,

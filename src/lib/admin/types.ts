@@ -80,6 +80,15 @@ export type CustomerGroup = {
   updatedAt: string;
 };
 
+/**
+ * Web product group an admin chose for one Odoo product category: a family, or `HIDDEN` to keep
+ * the category off the web even when its name follows the `BRAND-PCR|TBR|WH` convention.
+ */
+export type CategoryTypeSetting = DealerType | 'HIDDEN';
+
+/** Admin choices keyed by Odoo `product.category` id; a category without an entry follows its name suffix. */
+export type CategoryTypes = Record<string, CategoryTypeSetting>;
+
 /** What a publish would do in Odoo (never executed by the prototype). */
 export type DryRunResult = {
   at: string;

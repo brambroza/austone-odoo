@@ -27,7 +27,10 @@ import { PROVINCES } from '@/lib/provinces';
 import { DEALER_COOKIE, encodeProfile, profileFromDealer } from '@/lib/shop/dealer';
 import { flash } from '@/lib/flash';
 
-const typeSchema = z.enum(['CAR', 'TRUCK', 'WHEEL']);
+/** Families a dealer can be allowed to buy. */
+const typeSchema = z.enum(['CAR', 'TRUCK', 'WHEEL', 'OTHER']);
+/** Families with their own pricelist and cash %; "อื่นๆ" always uses the dealer's main pricelist. */
+const pricedTypeSchema = z.enum(['CAR', 'TRUCK', 'WHEEL']);
 const tierSchema = z.enum(['S', 'M', 'L']);
 const statusSchema = z.enum(['PENDING', 'ACTIVE', 'SUSPENDED']);
 const provinceSchema = z.string().trim().refine((p) => (PROVINCES as readonly string[]).includes(p), 'เลือกจังหวัด');
@@ -66,8 +69,8 @@ const dealerSchema = z.object({
   creditEnabled: z.boolean(),
   creditLimit: optionalBaht,
   creditOpening: optionalBaht.transform((v) => v ?? 0),
-  typePricelists: z.partialRecord(typeSchema, z.coerce.number().int().positive('เลือกกลุ่มราคาตามประเภทสินค้าไม่ถูกต้อง')),
-  typeCashPercents: z.partialRecord(typeSchema, z.coerce.number().min(0, '% ส่วนลดเงินสดต้องไม่ติดลบ').max(50, '% ส่วนลดเงินสดต้องไม่เกิน 50').transform((v) => Math.round(v * 100) / 100)),
+  typePricelists: z.partialRecord(pricedTypeSchema, z.coerce.number().int().positive('เลือกกลุ่มราคาตามประเภทสินค้าไม่ถูกต้อง')),
+  typeCashPercents: z.partialRecord(pricedTypeSchema,z.coerce.number().min(0, '% ส่วนลดเงินสดต้องไม่ติดลบ').max(50, '% ส่วนลดเงินสดต้องไม่เกิน 50').transform((v) => Math.round(v * 100) / 100)),
   notes: optionalText(500),
 }).transform((d) => ({
   ...d,
@@ -79,7 +82,7 @@ const dealerSchema = z.object({
 /** `typePricelist_<TYPE>` selects (or `typeCashPercent_<TYPE>` inputs) of the dealer form; blank = use the normal rule for that family. */
 function readTypePricelists(formData: FormData, prefix = 'typePricelist_'): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const type of typeSchema.options) {
+  for (const type of pricedTypeSchema.options) {
     const value = String(formData.get(`${prefix}${type}`) ?? '').trim();
     if (value) out[type] = value;
   }

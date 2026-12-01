@@ -2,8 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { LogIn } from 'lucide-react';
-import { findProduct } from '@/lib/shop/catalog';
-import { STOCK_LABELS, loadPublicCatalog, publicSearch, toPublicProduct } from '@/lib/shop/public-catalog';
+import { STOCK_LABELS, findPublicProduct, loadPublicCatalog, publicSearch, toPublicProduct } from '@/lib/shop/public-catalog';
 import { SITE, absoluteUrl, breadcrumbJsonLd } from '@/lib/seo';
 import { PublicProductCard } from '@/components/landing/public-product-card';
 import { CatalogUnavailable, Crumbs } from '../_shared';
@@ -14,7 +13,7 @@ async function loadProduct(id: string) {
   const productId = Number(id);
   if (!Number.isInteger(productId) || productId <= 0) return { catalog: null, product: null };
   const catalog = await loadPublicCatalog();
-  const raw = catalog ? findProduct(catalog, productId) : undefined;
+  const raw = catalog ? findPublicProduct(catalog, productId) : undefined;
   return { catalog, product: raw ? toPublicProduct(raw) : null };
 }
 

@@ -5,12 +5,12 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Car, ChevronDown, CircleDot, Search, Tag, Truck } from 'lucide-react';
 import { partValues, sizeQuery, type SizeOption } from '@/lib/shop/size-options';
-import { DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
+import { CORE_DEALER_TYPES, DEALER_TYPE_LABELS, type DealerType } from '@/lib/shop/types';
 
 type Tab = 'size' | 'brand';
 /** Families searchable by tyre size (wheels have no tyre size). */
 const TYRE_TYPES: DealerType[] = ['CAR', 'TRUCK'];
-const ALL_TYPES = Object.keys(DEALER_TYPE_LABELS) as DealerType[];
+const ALL_TYPES = CORE_DEALER_TYPES;
 /** One-tap shortcuts to each AUSTONE product family. */
 const CATEGORY_SHORTCUTS: { type: DealerType; icon: typeof Car; note: string }[] = [
   { type: 'CAR', icon: Car, note: 'รถเก๋ง กระบะ SUV' },
