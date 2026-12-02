@@ -16,7 +16,8 @@ import { baht } from '@/lib/shop/catalog';
 import { canSyncOrder } from '@/lib/shop/odoo-sync';
 import { needsOdooCancel } from '@/lib/odoo/cancel';
 import { getPendingOrderCredit } from '@/lib/shop/credit-line';
-import { creditOutstanding, creditPayments, pendingCreditPayments } from '@/lib/shop/credit-payment';
+import { cashSlip, creditOutstanding, creditPayments, orderInvoiceIds, pendingCreditPayments } from '@/lib/shop/credit-payment';
+import { canLogCashSlip, invoicesMissingCashSlip } from '@/lib/shop/cash-slip-odoo';
 import { creditPaymentsToResend } from '@/lib/shop/credit-payment-odoo';
 import { formatAmount } from '@/lib/money';
 import { thaiDate, type OrderCreditView } from '@/lib/shop/credit';
@@ -26,7 +27,7 @@ import { cn } from '@/lib/utils';
 import { listDealers } from '@/lib/dealers/repo';
 import { listOdooCustomers } from '@/lib/odoo/customer-pricing';
 import { orderSalesRepLookup, type OrderSalesRep } from '@/lib/admin/order-sales-rep';
-import { adminAdvanceOrderAction, adminCancelOrderAction, adminRefreshStatusesAction, adminRetryOdooCancelAction, adminSetTrackingAction, adminSyncOrderAction, bulkConfirmOrdersAction, bulkRefreshStatusesAction, resendCreditPaymentLogAction, reviewCreditPaymentAction, verifySlipAction } from '../actions';
+import { adminAdvanceOrderAction, adminCancelOrderAction, adminRefreshStatusesAction, adminRetryOdooCancelAction, adminSetTrackingAction, adminSyncOrderAction, bulkConfirmOrdersAction, bulkRefreshStatusesAction, resendCreditPaymentLogAction, reviewCreditPaymentAction, sendCashSlipToOdooAction, verifySlipAction } from '../actions';
 import { ExportMenu } from '@/components/admin/export-menu';
 import { BulkBar } from '@/components/admin/bulk-bar';
 import { can } from '@/lib/auth/permissions';
@@ -332,7 +333,7 @@ function OrderDrawer({ order: o, rep, closeHref, notice, odooBase }: { order: Pr
         {o.note && <p className="text-xs">หมายเหตุ: {o.note}</p>}
       </section>
 
-      {o.status === 'PENDING' && o.paymentMethod === 'CASH' && (
+      {o.paymentMethod === 'CASH' && (o.status === 'PENDING' || cashSlip(o)) && (
         <section className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/40 p-3 text-xs">
           {o.payment.slipFile ? (
             <>
@@ -343,10 +344,13 @@ function OrderDrawer({ order: o, rep, closeHref, notice, odooBase }: { order: Pr
               <div className="space-y-2">
                 <p>สลิปส่งเมื่อ {dateTime(o.payment.slipUploadedAt!)} · ยอดที่ต้องได้รับ <b>{baht(o.total)}</b></p>
                 {o.payment.verifiedAt ? (
-                  <Badge variant="outline" className="border-transparent bg-emerald-500/15 text-emerald-700">ตรวจสลิปแล้ว</Badge>
-                ) : (
+                  <Badge variant="outline" className="border-transparent bg-emerald-500/15 text-emerald-700">ตรวจสลิปแล้ว {dateTime(o.payment.verifiedAt)}</Badge>
+                ) : o.status === 'PENDING' ? (
                   <form action={verifySlipAction}><input type="hidden" name="orderId" value={o.id} /><Button type="submit" size="sm" variant="outline">ตรวจสลิปแล้ว ยอดถูกต้อง</Button></form>
+                ) : (
+                  <Badge variant="outline" className="border-transparent bg-muted text-muted-foreground">ยังไม่ได้ตรวจสลิป</Badge>
                 )}
+                {canLogCashSlip(o) && <CashSlipOdooState order={o} odooBase={odooBase} />}
               </div>
             </>
           ) : (
@@ -419,6 +423,36 @@ function OrderDrawer({ order: o, rep, closeHref, notice, odooBase }: { order: Pr
 }
 
 /**
+ * Whether the cash slip reached the Odoo chatter (sale order + every invoice), with links to the
+ * documents when it did and a send / send-again button when something is still missing.
+ */
+function CashSlipOdooState({ order: o, odooBase: base }: { order: ProtoOrder; odooBase: string }) {
+  const log = o.payment.odoo;
+  const missing = invoicesMissingCashSlip(o).length > 0;
+  const done = Boolean(log && !log.error && log.messageId && !missing);
+  if (done) {
+    return (
+      <p className="text-muted-foreground">
+        ส่งสลิปเข้า Odoo chatter แล้ว {dateTime(log!.at)}
+        {base && <> · <a href={`${base}/odoo/sales/${o.odoo!.saleOrderId}`} target="_blank" rel="noreferrer" className="underline">เปิด SO</a></>}
+        {base && orderInvoiceIds(o).map((id, index, ids) => (
+          <span key={id}> · <a href={`${base}/odoo/account.move/${id}`} target="_blank" rel="noreferrer" className="underline">ใบแจ้งหนี้{ids.length > 1 ? ` ${index + 1}` : ''}</a></span>
+        ))}
+      </p>
+    );
+  }
+  return (
+    <form action={sendCashSlipToOdooAction} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="orderId" value={o.id} />
+      <span className={cn('break-words', log?.error ? 'text-destructive' : 'text-amber-800')}>
+        {!log ? 'ยังไม่ได้ส่งสลิปเข้า Odoo' : log.error ? `ส่งสลิปเข้า Odoo ไม่สำเร็จ: ${log.error}` : 'มีใบแจ้งหนี้ที่ยังไม่ได้รับสลิป'}
+      </span>
+      <Button type="submit" size="sm" variant="outline"><UploadCloud /> {log ? 'ส่งสลิปเข้า Odoo อีกครั้ง' : 'ส่งสลิปเข้า Odoo'}</Button>
+    </form>
+  );
+}
+
+/**
  * Transfers the dealer reported on a credit order: slip, amount, remark, review buttons for pending ones,
  * and whether the chatter note reached Odoo (with a resend button when it did not).
  */
@@ -447,6 +481,12 @@ function CreditPaymentsSection({ order: o, odooBase: base }: { order: ProtoOrder
   );
 }
 
+/** Invoices that got the note of this credit payment (logs from before every invoice got one name only the draft invoice). */
+function creditInvoiceIds(o: ProtoOrder, p: CreditPayment): number[] {
+  if (p.odoo?.invoiceMessages) return Object.keys(p.odoo.invoiceMessages).map(Number);
+  return p.odoo?.invoiceMessageId && o.odoo?.invoice ? [o.odoo.invoice.id] : [];
+}
+
 /** One reported transfer with its slip, amount check against what is owed, review forms and Odoo note state. */
 function CreditPaymentRow({ order: o, payment: p, odooBase }: { order: ProtoOrder; payment: CreditPayment; odooBase?: string }) {
   const outstanding = creditOutstanding(o);
@@ -468,7 +508,7 @@ function CreditPaymentRow({ order: o, payment: p, odooBase }: { order: ProtoOrde
         {p.status === 'REJECTED' && p.rejectReason && <p className="text-destructive">เหตุผล: {p.rejectReason}</p>}
         <p className={cn(p.odoo?.error ? 'text-destructive' : 'text-muted-foreground')}>
           {!p.odoo ? 'ยังไม่ได้บันทึกเข้า Odoo' : p.odoo.error ? `บันทึกเข้า Odoo ไม่สำเร็จ: ${p.odoo.error}` : (
-            <>บันทึกเข้า Odoo chatter แล้ว {dateTime(p.odoo.at)}{odooBase && o.odoo?.saleOrderId ? <> · <a href={`${odooBase}/odoo/sales/${o.odoo.saleOrderId}`} target="_blank" rel="noreferrer" className="underline">เปิด SO</a></> : null}{p.odoo.invoiceMessageId && odooBase && o.odoo?.invoice ? <> · <a href={`${odooBase}/odoo/account.move/${o.odoo.invoice.id}`} target="_blank" rel="noreferrer" className="underline">ใบแจ้งหนี้</a></> : null}</>
+            <>บันทึกเข้า Odoo chatter แล้ว {dateTime(p.odoo.at)}{odooBase && o.odoo?.saleOrderId ? <> · <a href={`${odooBase}/odoo/sales/${o.odoo.saleOrderId}`} target="_blank" rel="noreferrer" className="underline">เปิด SO</a></> : null}{odooBase && creditInvoiceIds(o, p).map((id, index, ids) => <span key={id}> · <a href={`${odooBase}/odoo/account.move/${id}`} target="_blank" rel="noreferrer" className="underline">ใบแจ้งหนี้{ids.length > 1 ? ` ${index + 1}` : ''}</a></span>)}</>
           )}
         </p>
         {p.status === 'PENDING' && (

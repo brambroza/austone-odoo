@@ -1,10 +1,12 @@
 /**
  * Sends a confirmed web order to Odoo: make sure the dealer has a partner,
- * create + confirm the SO with its draft invoice, and record the outcome on the order.
+ * create + confirm the SO with its draft invoice, record the outcome on the order, and send the
+ * cash slip to the chatter of the SO and its invoices.
  */
 import { findDealerByPartnerId, getDealer } from '@/lib/dealers/repo';
 import { ensureDealerPartner } from '@/lib/odoo/dealer-partner';
 import { pushOrderToOdoo } from '@/lib/odoo/sale-order';
+import { logCashSlipToOdoo } from './cash-slip-odoo';
 import { profileFromDealer } from './dealer';
 import * as store from './store';
 import type { OdooSync, ProtoOrder } from './types';
@@ -54,7 +56,10 @@ async function partnerIdFor(order: ProtoOrder): Promise<number> {
   return partnerId!;
 }
 
-/** Pushes one order and stores the result. Never throws; failures come back as status FAILED. */
+/**
+ * Pushes one order and stores the result, then sends the cash slip to the Odoo chatter when the SO exists.
+ * Never throws; failures come back as status FAILED (a slip that could not be sent is kept on `payment.odoo`).
+ */
 export async function syncOrderToOdoo(order: ProtoOrder): Promise<OdooSync> {
   let result: OdooSync;
   try {
@@ -63,5 +68,7 @@ export async function syncOrderToOdoo(order: ProtoOrder): Promise<OdooSync> {
     result = { status: 'FAILED', saleOrderId: order.odoo?.saleOrderId ?? null, saleOrderName: order.odoo?.saleOrderName ?? null, amountTotal: null, invoice: order.odoo?.invoice ?? null, error: error instanceof Error ? error.message : String(error), at: new Date().toISOString() };
   }
   await store.setOdooSync(order.id, result);
+  // One place covers confirm, bulk confirm, the resend button and the cron retry. Never fails the push.
+  if (result.saleOrderId) await logCashSlipToOdoo({ ...order, odoo: result });
   return result;
 }

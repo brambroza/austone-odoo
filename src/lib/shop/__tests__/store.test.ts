@@ -149,6 +149,16 @@ describe('orders', () => {
     expect(store.isPaymentReady((await store.verifySlip(cash.id))!)).toBe(true);
   });
 
+  it('keeps the cash slip Odoo log on the payment without touching the slip itself', async () => {
+    const order = await placeOrder();
+    await store.attachSlip('A', order.id, 'abc-1.jpg');
+    const log = { messageId: 11, invoiceMessages: { 5: 12 }, error: null, at: '2026-11-30T00:00:00.000Z' };
+    const saved = await store.setCashSlipOdooLog(order.id, log);
+    expect(saved?.payment).toMatchObject({ slipFile: 'abc-1.jpg', odoo: log });
+    expect((await store.getOrder(null, order.id))?.payment.odoo).toEqual(log);
+    expect(await store.setCashSlipOdooLog('missing', log)).toBeUndefined();
+  });
+
   it('records dealer-reported credit payments on confirmed credit orders and lets the admin review them once', async () => {
     const credit = await placeOrder({ ...orderInput(), paymentMethod: 'CREDIT' as never });
     // Not confirmed yet: nothing is added.

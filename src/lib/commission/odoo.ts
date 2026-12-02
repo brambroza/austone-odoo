@@ -5,7 +5,10 @@
  * - a customer payment counts once Odoo marks it matched (`is_matched`): posted straight to a bank
  *   account, its date is the cash date; posted to an outstanding-receipts account, the cash date is
  *   when the bank statement line was reconciled with it (a cheque that has not cleared is not matched);
- * - a bank statement line reconciled directly with invoices counts on its own date.
+ * - a bank statement line reconciled directly with invoices counts on its own date;
+ * - a payment that carries customer cheques (Studio model `x_customer_cheque`) counts on the date
+ *   written on the cheque (the latest one when several), not the day the cheque was received or
+ *   registered; a payment with a bounced cheque does not count.
  * Each receipt is followed through `account.partial.reconcile` to the invoices it paid, so the
  * invoice number and days overdue are known even though Odoo's receipt does not print them.
  */
@@ -53,6 +56,48 @@ async function searchIn<T>(client: OdooReadClient, model: string, field: string,
   const unique = [...new Set(ids)];
   const out: T[] = [];
   for (let i = 0; i < unique.length; i += CHUNK) out.push(...await searchAll<T>(client, model, [[field, 'in', unique.slice(i, i + CHUNK)], ...extra], fields));
+  return out;
+}
+
+/**
+ * Customer cheques kept in Odoo Studio (one or more per `account.payment`). Field names are Studio's.
+ * Decided with the client 2026-12-01: commission counts a cheque on its cheque date (วันที่สั่งจ่าย).
+ */
+export const CHEQUE = {
+  model: 'x_customer_cheque',
+  payment: 'x_studio_payment',
+  date: 'x_studio_',
+  status: 'x_studio_selection_field_4ju_1jvvb2ldl',
+  bounced: 'เช็คเด้ง',
+} as const;
+
+/** Per payment: the latest cheque date, and whether any of its cheques bounced. */
+export type ChequeInfo = { date: string; bounced: boolean };
+
+/** Reads cheques with `domain`; an Odoo without the Studio model (another company) has none. */
+async function searchCheques(client: OdooReadClient, domain: unknown[]): Promise<{ paymentId: number; date: string; bounced: boolean }[]> {
+  try {
+    const rows = await searchAll<Record<string, unknown> & { id: number }>(client, CHEQUE.model, domain, [CHEQUE.payment, CHEQUE.date, CHEQUE.status]);
+    return rows.flatMap((r) => {
+      const payment = ref(r[CHEQUE.payment] as M2O);
+      const on = date(r[CHEQUE.date] as string | false);
+      return payment && on ? [{ paymentId: payment[0], date: on, bounced: r[CHEQUE.status] === CHEQUE.bounced }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Cheque date (latest of a payment's cheques) per payment id. */
+export async function fetchChequeDates(client: OdooReadClient, paymentIds: readonly number[]): Promise<Map<number, ChequeInfo>> {
+  const out = new Map<number, ChequeInfo>();
+  const unique = [...new Set(paymentIds)];
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    for (const c of await searchCheques(client, [[CHEQUE.payment, 'in', unique.slice(i, i + CHUNK)]])) {
+      const seen = out.get(c.paymentId);
+      out.set(c.paymentId, { date: seen && seen.date > c.date ? seen.date : c.date, bounced: Boolean(seen?.bounced) || c.bounced });
+    }
+  }
   return out;
 }
 
@@ -160,10 +205,17 @@ export type CreditNoteRule = { deducted: (note: { id: number; date: string }) =>
 /** Cash received between `start` and `end` (inclusive), split to invoice lines for `period`. `progress` hears each stage (`SYNC_STEPS`). */
 export async function fetchCollections(client: OdooReadClient, period: string, range: { start: string; end: string }, creditRule?: CreditNoteRule, progress: ProgressReporter = noProgress): Promise<CollectionFetch> {
   await progress(SYNC_STEPS[0]);
-  const payments = await searchAll<PaymentRow>(client, 'account.payment', [
-    ['payment_type', '=', 'inbound'], ['partner_type', '=', 'customer'], ['state', 'in', ['paid', 'reconciled']], ['is_matched', '=', true],
-    ['date', '>=', addDays(range.start, -CLEARING_LOOKBACK_DAYS)], ['date', '<=', range.end],
-  ], ['id', 'name', 'date', 'partner_id', 'move_id', 'memo']);
+  const paymentFilter = [['payment_type', '=', 'inbound'], ['partner_type', '=', 'customer'], ['state', 'in', ['paid', 'reconciled']], ['is_matched', '=', true]];
+  const paymentFields = ['id', 'name', 'date', 'partner_id', 'move_id', 'memo'];
+  const recent = await searchAll<PaymentRow>(client, 'account.payment', [
+    ...paymentFilter, ['date', '>=', addDays(range.start, -CLEARING_LOOKBACK_DAYS)], ['date', '<=', range.end],
+  ], paymentFields);
+  // Post-dated cheques received any time before (or, back-dated, after) the period count on their cheque date.
+  const chequedIn = await searchCheques(client, [[CHEQUE.date, '>=', range.start], [CHEQUE.date, '<=', range.end]]);
+  const known = new Set(recent.map((p) => p.id));
+  const extraIds = [...new Set(chequedIn.map((c) => c.paymentId))].filter((id) => !known.has(id));
+  const payments = [...recent, ...(extraIds.length ? await searchIn<PaymentRow>(client, 'account.payment', 'id', extraIds, paymentFilter, paymentFields) : [])];
+  const cheques = await fetchChequeDates(client, payments.map((p) => p.id));
   const statements = await searchAll<StatementRow>(client, 'account.bank.statement.line', [
     ['is_reconciled', '=', true], ['amount', '>', 0], ['date', '>=', range.start], ['date', '<=', range.end],
   ], ['id', 'date', 'payment_ref', 'partner_id', 'move_id']);
@@ -171,10 +223,10 @@ export async function fetchCollections(client: OdooReadClient, period: string, r
     ['payment_type', '=', 'outbound'], ['partner_type', '=', 'customer'], ['state', 'in', ['paid', 'reconciled']], ['date', '>=', range.start], ['date', '<=', range.end],
   ], ['id', 'amount']);
 
-  const receiptByMove = new Map<number, { key: string; name: string; date: string; partnerName: string; kind: 'payment' | 'statement' }>();
+  const receiptByMove = new Map<number, { key: string; name: string; date: string; partnerName: string; kind: 'payment' | 'statement'; cheque?: ChequeInfo }>();
   for (const p of payments) {
     const move = ref(p.move_id);
-    if (move) receiptByMove.set(move[0], { key: `P${p.id}`, name: p.name || move[1], date: p.date, partnerName: ref(p.partner_id)?.[1] ?? '', kind: 'payment' });
+    if (move) receiptByMove.set(move[0], { key: `P${p.id}`, name: p.name || move[1], date: p.date, partnerName: ref(p.partner_id)?.[1] ?? '', kind: 'payment', cheque: cheques.get(p.id) });
   }
   for (const s of statements) {
     const move = ref(s.move_id);
@@ -204,7 +256,8 @@ export async function fetchCollections(client: OdooReadClient, period: string, r
   const receipts: RawReceipt[] = [];
   for (const r of receiptByMove.values()) {
     let cashDate: string | null = r.date;
-    if (r.kind === 'payment' && !directToBank.has(r.key)) {
+    if (r.cheque) cashDate = r.cheque.bounced ? null : r.cheque.date;
+    else if (r.kind === 'payment' && !directToBank.has(r.key)) {
       const dates = (outstandingPartials.get(r.key) ?? []).map((id) => clearedOn.get(id)).filter((d): d is string => Boolean(d));
       cashDate = dates.length ? dates.reduce((a, b) => (a > b ? a : b), r.date) : null;
     }
@@ -337,18 +390,28 @@ async function fullPaymentOf(client: OdooReadClient, range: { start: string; end
   const journalType = new Map(journals.map((j) => [j.id, j.type]));
   // Credit notes among the settling moves, to tell credit already deducted in its own period.
   const notes = creditRule && creditLines.length ? await readAll<{ id: number; move_type: string; invoice_date: string | false }>(client, 'account.move', creditLines.flatMap((l) => (ref(l.move_id) ? [ref(l.move_id)![0]] : [])), ['move_type', 'invoice_date']) : [];
+  // Cheque payments among the settling moves settle the invoice on the cheque date (bounced: not at all).
+  const settlingMoves = creditLines.flatMap((l) => (ref(l.move_id) ? [ref(l.move_id)![0]] : []));
+  const settlingPayments = settlingMoves.length ? await searchIn<{ id: number; move_id: M2O }>(client, 'account.payment', 'move_id', settlingMoves, [], ['id', 'move_id']) : [];
+  const chequeOfPayment = await fetchChequeDates(client, settlingPayments.map((p) => p.id));
+  const chequeOfMove = new Map(settlingPayments.flatMap((p) => {
+    const c = chequeOfPayment.get(p.id);
+    return c && ref(p.move_id) ? [[ref(p.move_id)![0], c] as [number, ChequeInfo]] : [];
+  }));
   const noteDate = new Map(notes.flatMap((n) => (n.move_type === 'out_refund' && date(n.invoice_date) ? [[n.id, date(n.invoice_date)!] as [number, string]] : [])));
   const creditOf = new Map(creditLines.map((l) => [l.id, { move: ref(l.move_id), cash: ['bank', 'cash'].includes(journalType.get(ref(l.journal_id)?.[0] ?? -1) ?? '') }]));
-  const settlements: InvoiceSettlement[] = rows.map((r) => {
+  const settlements: InvoiceSettlement[] = rows.flatMap((r): InvoiceSettlement[] => {
     const credit = creditOf.get(ref(r.credit_move_id)?.[0] ?? -1);
     const noteId = credit?.move?.[0];
     const issued = noteId !== undefined ? noteDate.get(noteId) : undefined;
-    const on = date(r.max_date);
+    const cheque = noteId !== undefined ? chequeOfMove.get(noteId) : undefined;
+    if (cheque?.bounced) return [];
+    const on = cheque ? cheque.date : date(r.max_date);
     const deducted = Boolean(creditRule && issued && on && creditRule.deducted({ id: noteId!, date: issued }) && on > creditRule.periodEndOf(issued));
-    return {
+    return [{
       partialId: r.id, invoiceId: receivableMove.get(partialLine.get(r.id)!) ?? -1, amount: Number(r.amount) || 0, date: on, cash: credit?.cash ?? false,
       ...(deducted ? { credit: true } : {}), name: credit?.move?.[1] ?? ref(r.credit_move_id)?.[1] ?? '',
-    };
+    }];
   });
   const current = new Set(partials.map((p) => p.id));
   // This period's cash always counts towards its invoice, even if the receivable read missed it.

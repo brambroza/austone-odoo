@@ -193,6 +193,59 @@ describe('fetchCollections', () => {
     expect(result.lines.some((l) => l.invoiceName === 'INV/0003' || l.invoiceName === 'RINV/0009')).toBe(false);
   });
 
+  describe('customer cheques count on the cheque date, not the day received', () => {
+    const cheque = (id: number, payment: number, on: string, status = 'รับเช็คแล้ว') => ({ id, x_studio_payment: [payment, 'x'], x_studio_: on, x_studio_selection_field_4ju_1jvvb2ldl: status });
+    const oct = { start: '2026-09-21', end: '2026-10-20' };
+    const nov = { start: '2026-10-21', end: '2026-11-20' };
+
+    it('moves a post-dated cheque received in one period to the period of its cheque date', async () => {
+      // PBNK1 is a cheque received 8 Oct, posted to the cheque journal (a cash account), dated 25 Oct.
+      const data = { ...base, x_customer_cheque: [cheque(1, 1, '2026-10-25')] };
+      const inOct = await fetchCollections(fakeClient(data), '2026-10', oct);
+      expect(inOct.lines.some((l) => l.receiptName === 'PBNK1' || l.invoiceName === 'INV/0001')).toBe(false);
+
+      const inNov = await fetchCollections(fakeClient(data), '2026-11', nov);
+      const p1 = inNov.lines.filter((l) => l.receiptName === 'PBNK1');
+      expect(p1).toHaveLength(2);
+      expect(p1.every((l) => l.cashDate === '2026-10-25' && l.overdueDays === 24)).toBe(true);
+      // INV/0001 completes now: its 10 Sep half comes along, dated with the cheque.
+      expect(inNov.lines.filter((l) => l.receiptName === 'PBNK0').every((l) => l.cashDate === '2026-10-25')).toBe(true);
+    });
+
+    it('uses the latest date when a payment carries several cheques', async () => {
+      const data = { ...base, x_customer_cheque: [cheque(1, 1, '2026-10-01'), cheque(2, 1, '2026-10-28')] };
+      expect((await fetchCollections(fakeClient(data), '2026-10', oct)).lines.some((l) => l.receiptName === 'PBNK1')).toBe(false);
+      expect((await fetchCollections(fakeClient(data), '2026-11', nov)).lines.find((l) => l.receiptName === 'PBNK1')?.cashDate).toBe('2026-10-28');
+    });
+
+    it('finds a cheque received long before the period by its cheque date', async () => {
+      const data = {
+        ...base,
+        'account.payment': base['account.payment'].map((p) => (p.id === 1 ? { ...p, date: '2026-03-01' } : p)),
+        x_customer_cheque: [cheque(1, 1, '2026-11-02')],
+      };
+      expect((await fetchCollections(fakeClient(data), '2026-11', nov)).lines.find((l) => l.receiptName === 'PBNK1')?.cashDate).toBe('2026-11-02');
+    });
+
+    it('does not count a bounced cheque', async () => {
+      const data = { ...base, x_customer_cheque: [cheque(1, 1, '2026-10-10', 'เช็คเด้ง')] };
+      expect((await fetchCollections(fakeClient(data), '2026-10', oct)).lines.some((l) => l.receiptName === 'PBNK1')).toBe(false);
+    });
+
+    it('treats an earlier cheque as settling the invoice on its cheque date', async () => {
+      // INV/0001's other half (PBNK0, reconciled 10 Sep) was a cheque dated 30 Oct: not paid in full by 20 Oct.
+      const data = {
+        ...base,
+        'account.payment': [...base['account.payment'], { id: 5, name: 'PBNK0', date: '2026-09-10', partner_id: [7, 'ร้านยางดี'], move_id: [1005, 'PBNK0'], payment_type: 'inbound', partner_type: 'customer', state: 'paid', is_matched: true }],
+        'account.move.line': base['account.move.line'].map((l) => (l.id === 950 ? { ...l, account_type: 'asset_receivable', matched_debit_ids: [70], matched_credit_ids: [] } : l)),
+        x_customer_cheque: [cheque(1, 5, '2026-10-30')],
+      };
+      const result = await fetchCollections(fakeClient(data), '2026-10', oct);
+      expect(result.lines.some((l) => l.invoiceName === 'INV/0001')).toBe(false);
+      expect(result.deferred?.map((d) => d.invoiceName)).toEqual(['INV/0001']);
+    });
+  });
+
   it('returns nothing for an empty period without extra reads', async () => {
     const client = fakeClient({});
     expect(await fetchCollections(client, '2026-10', { start: '2026-09-21', end: '2026-10-20' })).toEqual({ lines: [], receipts: 0, refunds: { count: 0, amount: 0 }, deferred: [], linked: [] });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canPayCredit, creditOutstanding, creditPendingAmount, orderSlipFiles, parseCreditAmount, pendingCreditPayments } from '@/lib/shop/credit-payment';
+import { canPayCredit, cashSlip, creditOutstanding, orderInvoiceIds, creditPendingAmount, orderSlipFiles, parseCreditAmount, pendingCreditPayments } from '@/lib/shop/credit-payment';
 import type { CreditPayment, ProtoOrder } from '@/lib/shop/types';
 
 function payment(overrides: Partial<CreditPayment> = {}): CreditPayment {
@@ -64,5 +64,38 @@ describe('parseCreditAmount', () => {
     expect(parseCreditAmount('abc')).toMatchObject({ ok: false });
     expect(parseCreditAmount('99999999999')).toMatchObject({ ok: false });
     expect(parseCreditAmount('1.005')).toMatchObject({ ok: false });
+  });
+});
+
+describe('cashSlip', () => {
+  const paid = { slipFile: 'o1-a.jpg', slipUploadedAt: '2026-10-30T01:00:00Z', verifiedAt: '2026-10-30T02:00:00Z' };
+
+  it('returns the slip of a cash order in any status', () => {
+    for (const status of ['PENDING', 'PREPARING', 'PAID', 'CANCELLED'] as const) {
+      expect(cashSlip(order({ paymentMethod: 'CASH', status, payment: paid }))).toEqual({ file: 'o1-a.jpg', uploadedAt: paid.slipUploadedAt, verifiedAt: paid.verifiedAt });
+    }
+  });
+
+  it('is null without a slip and for credit orders', () => {
+    expect(cashSlip(order({ paymentMethod: 'CASH' }))).toBeNull();
+    expect(cashSlip(order({ paymentMethod: 'CREDIT', payment: paid }))).toBeNull();
+  });
+});
+
+describe('orderInvoiceIds', () => {
+  const sync = { status: 'SYNCED' as const, saleOrderId: 1, saleOrderName: 'S1', amountTotal: 5000, error: null, at: '' };
+
+  it('joins the draft invoice with the ones the status sync saw, without repeats or id-less rows', () => {
+    const o = order({ odoo: { ...sync, invoice: { id: 7, name: null, state: 'draft' }, progress: { deliveryStatus: 'full', checkedAt: '', invoices: [
+      { id: 7, name: 'INV/1', paymentState: 'not_paid', amountResidual: 1, dueDate: null },
+      { id: 9, name: 'INV/2', paymentState: 'not_paid', amountResidual: 1, dueDate: null },
+      { name: 'INV/3', paymentState: 'not_paid', amountResidual: 1, dueDate: null },
+    ] } } });
+    expect(orderInvoiceIds(o)).toEqual([7, 9]);
+  });
+
+  it('is empty before the order is in Odoo or when the draft invoice failed', () => {
+    expect(orderInvoiceIds(order())).toEqual([]);
+    expect(orderInvoiceIds(order({ odoo: { ...sync, invoice: null } }))).toEqual([]);
   });
 });

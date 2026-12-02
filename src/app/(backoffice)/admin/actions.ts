@@ -17,6 +17,7 @@ import { cancelOrderInOdoo, needsOdooCancel } from '@/lib/odoo/cancel';
 import { notifyCreditPaymentReview, notifyOdooFailure, notifyOrderStatus, notifySlipVerified } from '@/lib/notify';
 import { canSyncOrder, syncOrderToOdoo } from '@/lib/shop/odoo-sync';
 import { creditPaymentsToResend, logCreditPaymentToOdoo } from '@/lib/shop/credit-payment-odoo';
+import { cashSlipNeedsLog, logCashSlipToOdoo } from '@/lib/shop/cash-slip-odoo';
 import * as shopStore from '@/lib/shop/store';
 import { refreshOrderStatuses } from '@/lib/shop/status-sync';
 import { formatAmount } from '@/lib/money';
@@ -464,6 +465,22 @@ export async function resendCreditPaymentLogAction(formData: FormData) {
   await flash('บันทึกการชำระเข้า Odoo แล้ว', { icon: 'sync', description: `${order.ref} · ${targets.length} รายการ` });
 }
 
+/**
+ * Sends (or resends) the cash slip of an order to the Odoo chatter of its sale order and invoices.
+ * Only what is still missing is posted, so pressing it again never duplicates a note or a file.
+ */
+export async function sendCashSlipToOdooAction(formData: FormData) {
+  const user = await requirePermission('order.confirm');
+  const order = await shopStore.getOrder(null, String(formData.get('orderId') ?? ''));
+  if (!order || !cashSlipNeedsLog(order)) redirect(await back('/admin/orders'));
+  const log = await logCashSlipToOdoo(order);
+  await audit(user.id, 'order.slip.odoo_send', 'ShopOrder', order.id, { ref: order.ref, ok: Boolean(log && !log.error), invoices: log ? Object.keys(log.invoiceMessages).length : 0 });
+  revalidateAdmin();
+  if (!log || log.error) redirect(await back('/admin/orders', { error: `${order.ref}: ส่งสลิปเข้า Odoo ไม่สำเร็จ · ${log?.error ?? 'ไม่พบสลิป'}` }));
+  await flash('ส่งสลิปเข้า Odoo แล้ว', { icon: 'sync', description: `${order.ref} · ใบสั่งขาย + ใบแจ้งหนี้ ${Object.keys(log.invoiceMessages).length} ใบ` });
+}
+
+/** Admin marks the cash slip of an order as checked (amount correct), which unlocks confirming it. */
 export async function verifySlipAction(formData: FormData) {
   const user = await requirePermission('order.verify_slip');
   const order = await shopStore.verifySlip(String(formData.get('orderId') ?? ''));

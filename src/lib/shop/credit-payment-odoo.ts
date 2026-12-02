@@ -1,10 +1,10 @@
 /**
- * Sends a credit payment event to Odoo as a chatter note on the sale order and its invoice
+ * Sends a credit payment event to Odoo as a chatter note on the sale order and every invoice of it
  * (slip attached), and records the outcome on the payment. Never throws: an Odoo that is down
  * or in read-only mode leaves `odoo.error` on the payment and the admin can resend from the inbox.
  */
 import { buildCreditPaymentNote, postNote, type CreditPaymentEvent, type NoteAttachment } from '@/lib/odoo/chatter';
-import { creditOutstanding } from './credit-payment';
+import { creditOutstanding, orderInvoiceIds } from './credit-payment';
 import * as store from './store';
 import { readSlip } from './uploads';
 import type { CreditPayment, CreditPaymentOdooLog, ProtoOrder } from './types';
@@ -36,18 +36,17 @@ export async function logCreditPaymentToOdoo(order: ProtoOrder, payment: CreditP
     const body = buildCreditPaymentNote(order, payment, event, { reviewer: options.reviewer, outstanding: options.outstanding ?? (event === 'SUBMITTED' ? creditOutstanding(order) : undefined) });
     const attachment = event === 'SUBMITTED' ? await slipAttachment(order, payment) : null;
     const messageId = await postNote('sale.order', saleOrderId, body, attachment);
-    let invoiceMessageId: number | null = null;
-    const invoiceId = order.odoo?.invoice?.id;
-    if (invoiceId) {
+    const invoiceMessages: Record<string, number> = {};
+    for (const invoiceId of orderInvoiceIds(order)) {
       try {
-        invoiceMessageId = await postNote('account.move', invoiceId, body, attachment);
+        invoiceMessages[String(invoiceId)] = await postNote('account.move', invoiceId, body, attachment);
       } catch (error) {
-        console.error('[credit-payment] invoice note failed', error instanceof Error ? error.message : error);
+        console.error('[credit-payment] invoice note failed', invoiceId, error instanceof Error ? error.message : error);
       }
     }
-    log = { messageId, invoiceMessageId, error: null, at };
+    log = { messageId, invoiceMessageId: Object.values(invoiceMessages)[0] ?? null, invoiceMessages, error: null, at };
   } catch (error) {
-    log = { messageId: payment.odoo?.messageId ?? null, invoiceMessageId: payment.odoo?.invoiceMessageId ?? null, error: error instanceof Error ? error.message : String(error), at };
+    log = { messageId: payment.odoo?.messageId ?? null, invoiceMessageId: payment.odoo?.invoiceMessageId ?? null, invoiceMessages: payment.odoo?.invoiceMessages, error: error instanceof Error ? error.message : String(error), at };
   }
   await store.setCreditPaymentOdooLog(order.id, payment.id, log);
   return log;

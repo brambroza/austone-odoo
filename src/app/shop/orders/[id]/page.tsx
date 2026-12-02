@@ -6,7 +6,7 @@ import { OrderTimeline } from '@/components/shop/order-timeline';
 import { SlipUpload } from '@/components/shop/slip-upload';
 import { CreditPaymentForm } from '@/components/shop/credit-payment-form';
 import { Badge } from '@/components/ui/badge';
-import { canPayCredit, creditOutstanding, creditPayments, creditPendingAmount } from '@/lib/shop/credit-payment';
+import { canPayCredit, cashSlip, creditOutstanding, creditPayments, creditPendingAmount } from '@/lib/shop/credit-payment';
 import { CancelOrderButton } from '@/components/shop/cancel-order-button';
 import { getCurrentUser } from '@/lib/auth/session';
 import { isBackofficeRole, type Role } from '@/lib/auth/roles';
@@ -40,6 +40,8 @@ export default async function OrderDetailPage({ params, searchParams }: { params
   const payCredit = canPayCredit(order);
   const bank = (order.status === 'PENDING' && order.paymentMethod === 'CASH' && !order.payment.verifiedAt) || payCredit ? await getWireTransferAccounts() : null;
   const payments = creditPayments(order);
+  // Cash slip stays visible (read-only) after the order is confirmed; while PENDING the payment section above shows it.
+  const paidSlip = cashSlip(order);
   const outstanding = payCredit ? creditOutstanding(order) : 0;
   const pendingAmount = creditPendingAmount(order);
   const nextStatus = ORDER_STATUS_FLOW[ORDER_STATUS_FLOW.indexOf(order.status) + 1];
@@ -85,6 +87,20 @@ export default async function OrderDetailPage({ params, searchParams }: { params
           )}
           {slip && <p className="mt-2 text-xs text-emerald-700">แนบสลิปเรียบร้อย</p>}
           {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
+        </section>
+      )}
+
+      {paidSlip && order.status !== 'PENDING' && (
+        <section className="rounded-xl border border-border bg-card p-4">
+          <h2 className="text-sm font-semibold">สลิปโอนเงิน</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {paidSlip.uploadedAt ? `ส่งเมื่อ ${dateTime(paidSlip.uploadedAt)}` : 'แนบสลิปแล้ว'}
+            {paidSlip.verifiedAt ? ` · ฝ่ายขายตรวจแล้ว ${dateTime(paidSlip.verifiedAt)}` : ''}
+          </p>
+          <a href={`/api/proto/uploads/${paidSlip.file}`} target="_blank" rel="noreferrer" className="mt-2 inline-block">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/api/proto/uploads/${paidSlip.file}`} alt="สลิปโอนเงิน" className="max-h-56 rounded-lg border border-border object-contain" />
+          </a>
         </section>
       )}
 

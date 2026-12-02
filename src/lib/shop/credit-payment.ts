@@ -1,5 +1,6 @@
 /**
- * Pure rules for dealer-reported payments on CREDIT orders (no DB, no Odoo), shared by the
+ * Pure rules for order payments (no DB, no Odoo): the cash slip, the order's Odoo invoices, and
+ * dealer-reported payments on CREDIT orders. Shared by the
  * dealer order page, the admin inbox and the dashboard. Storage lives in `store.ts`,
  * the Odoo chatter note in `@/lib/odoo/chatter`.
  */
@@ -48,6 +49,18 @@ export function creditOutstanding(order: OrderLike): number {
 /** Sum of transfers reported but not yet checked (shown as "แจ้งโอนแล้ว รอตรวจ"). */
 export function creditPendingAmount(order: Pick<ProtoOrder, 'payment'>): number {
   return round2(pendingCreditPayments(order).reduce((sum, p) => sum + p.amount, 0));
+}
+
+/** The transfer slip of a cash order, in any status; null for credit orders or when none was attached. */
+export function cashSlip(order: Pick<ProtoOrder, 'paymentMethod' | 'payment'>): { file: string; uploadedAt: string | null; verifiedAt: string | null } | null {
+  if (order.paymentMethod !== 'CASH' || !order.payment.slipFile) return null;
+  return { file: order.payment.slipFile, uploadedAt: order.payment.slipUploadedAt, verifiedAt: order.payment.verifiedAt };
+}
+
+/** Odoo invoice ids of the order: the draft invoice made at push time plus the ones seen by the status sync. */
+export function orderInvoiceIds(order: Pick<ProtoOrder, 'odoo'>): number[] {
+  const ids = [order.odoo?.invoice?.id, ...(order.odoo?.progress?.invoices ?? []).map((inv) => inv.id)];
+  return [...new Set(ids.filter((id): id is number => typeof id === 'number' && id > 0))];
 }
 
 /** Slip file names a dealer of this order may view: the cash slip and every credit payment slip. */

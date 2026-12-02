@@ -188,8 +188,21 @@ export const CREDIT_PAYMENT_STATUS_LABELS: Record<CreditPaymentStatus, string> =
 export type CreditPaymentOdooLog = {
   /** `mail.message` id on the sale order, null when posting failed. */
   messageId: number | null;
-  /** `mail.message` id on the customer invoice, null when there is no invoice or posting failed. */
+  /** `mail.message` id on the first customer invoice, null when there is no invoice or posting failed. */
   invoiceMessageId: number | null;
+  /** Odoo `account.move` id → `mail.message` id of the note on that invoice (absent on logs from before every invoice got one). */
+  invoiceMessages?: Record<string, number>;
+  error: string | null;
+  at: string;
+};
+
+/** Chatter notes that carry the transfer slip of a cash order: one on the sale order, one on each invoice. */
+export type CashSlipOdooLog = {
+  /** `mail.message` id on the sale order, null when not posted yet. */
+  messageId: number | null;
+  /** Odoo `account.move` id → `mail.message` id of the note on that invoice. */
+  invoiceMessages: Record<string, number>;
+  /** Set when any note could not be posted; what got through stays recorded. */
   error: string | null;
   at: string;
 };
@@ -280,8 +293,9 @@ export type ProtoOrder = {
   /**
    * Bank-transfer slip attached by the dealer and verified by admin before confirmation (cash orders).
    * `credits`: transfers reported against a confirmed credit order, newest last.
+   * `odoo`: chatter notes that sent the cash slip to the sale order and its invoices.
    */
-  payment: { slipFile: string | null; slipUploadedAt: string | null; verifiedAt: string | null; credits?: CreditPayment[] };
+  payment: { slipFile: string | null; slipUploadedAt: string | null; verifiedAt: string | null; credits?: CreditPayment[]; odoo?: CashSlipOdooLog | null };
   createdAt: string;
   /** Status history. `by` is who moved it: a user, or `{ id: null, name: 'Odoo' }` for the status sync. */
   events: OrderEvent[];

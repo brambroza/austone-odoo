@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '@/lib/db/client';
 import { DbError, parseTimestamp, quoteFilterValue, unwrap } from '@/lib/db/rows';
 import { canPayCredit } from './credit-payment';
-import type { CartItem, CreditPayment, CreditPaymentOdooLog, OdooSync, OrderActor, OrderStatus, ProtoOrder } from './types';
+import type { CartItem, CashSlipOdooLog, CreditPayment, CreditPaymentOdooLog, OdooSync, OrderActor, OrderStatus, ProtoOrder } from './types';
 import { ORDER_STATUS_FLOW } from './types';
 
 type OrderRow = {
@@ -295,6 +295,14 @@ export async function setCreditPaymentOdooLog(id: string, paymentId: string, log
   if (!order?.payment.credits?.some((p) => p.id === paymentId)) return order;
   const credits = order.payment.credits.map((p) => (p.id === paymentId ? { ...p, odoo: log } : p));
   const row = unwrap(await db().from('ShopOrder').update({ payment: { ...order.payment, credits }, updatedAt: nowIso() }).eq('id', id).select('*').maybeSingle()) as OrderRow | null;
+  return row ? toOrder(row) : order;
+}
+
+/** Records the result of sending the cash slip to the Odoo chatter (sale order + invoices) on the order. */
+export async function setCashSlipOdooLog(id: string, log: CashSlipOdooLog): Promise<ProtoOrder | undefined> {
+  const order = await getOrder(null, id);
+  if (!order) return order;
+  const row = unwrap(await db().from('ShopOrder').update({ payment: { ...order.payment, odoo: log }, updatedAt: nowIso() }).eq('id', id).select('*').maybeSingle()) as OrderRow | null;
   return row ? toOrder(row) : order;
 }
 
