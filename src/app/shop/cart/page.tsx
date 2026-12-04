@@ -24,6 +24,7 @@ import { CartQtyStepper } from '@/components/shop/cart-qty-stepper';
 import { CartUndoToast, ClearCartButton } from '@/components/shop/cart-undo';
 import { ProductImage } from '@/components/shop/product-image';
 import { CheckoutSummary } from '@/components/shop/checkout-summary';
+import { getPaymentQrView } from '@/lib/shop/payment-qr';
 import { PromotionPicker } from '@/components/shop/promotion-picker';
 import { applyCouponAction, changeCartUnitAction, checkoutAction, clearCartAction, removeCouponAction, restoreCartLineAction, selectPromotionAction, updateCartQtyAction } from '../actions';
 
@@ -60,7 +61,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
   const cashPercent = uniformCashPercent(lines.map((l) => ({ cashDiscountPerUnit: l.cashOff, cashDiscountPercent: l.cashPercent })));
   const couponResult = coupon[profile.credit ? 'CREDIT' : 'CASH'] ?? coupon.CASH;
   // Live: the tighter of the web limit and Odoo's credit_limit; Odoo unreachable leaves only the web limit.
-  const [{ line: creditLine, overdue }, bank] = await Promise.all([getCreditSummary(profile), getWireTransferAccounts()]);
+  const [{ line: creditLine, overdue }, bank, qr] = await Promise.all([getCreditSummary(profile), getWireTransferAccounts(), getPaymentQrView()]);
   const creditLocked = isOverdueLocked(overdue) ? overdueLockMessage(overdue!) : null;
   const creditWarning = isInGrace(overdue) ? overdueGraceMessage(overdue!) : null;
   const overStock = lines.find((l) => l.item.qty > l.product.qtyAvailable);
@@ -181,7 +182,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
           <span className="text-xs text-muted-foreground">เลขที่ใบสั่งซื้อของร้าน (ไม่บังคับ)</span>
           <input name="poRef" maxLength={40} placeholder="เช่น PO-6811-023" className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm" />
         </label>
-        <CheckoutSummary bank={bank} credit={profile.credit} creditLocked={creditLocked} creditWarning={creditWarning} creditBill={creditBill} cashBill={cashBill} cashPercent={cashPercent} creditLine={creditLine} lineCount={lines.length} blocked={!delivery ? 'ยังไม่มีการจัดส่ง' : notAllowed ? 'ลบสินค้าที่สั่งไม่ได้ก่อน' : overStock ? 'แก้จำนวนก่อน' : couponCode && !couponResult?.ok ? 'ลบโค้ดที่ใช้ไม่ได้ก่อน' : null} />
+        <CheckoutSummary bank={bank} qr={qr} credit={profile.credit} creditLocked={creditLocked} creditWarning={creditWarning} creditBill={creditBill} cashBill={cashBill} cashPercent={cashPercent} creditLine={creditLine} lineCount={lines.length} blocked={!delivery ? 'ยังไม่มีการจัดส่ง' : notAllowed ? 'ลบสินค้าที่สั่งไม่ได้ก่อน' : overStock ? 'แก้จำนวนก่อน' : couponCode && !couponResult?.ok ? 'ลบโค้ดที่ใช้ไม่ได้ก่อน' : null} />
        {/*  <p className="text-[11px] text-muted-foreground">ออเดอร์เข้า Odoo เมื่อฝ่ายขายยืนยัน</p> */}
       </form>
       </div>

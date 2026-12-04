@@ -95,8 +95,9 @@ export function saveLandingImage(file: File): Promise<SaveResult> {
   return saveImage(LANDING_BUCKET, 'landing', file, MAX_LANDING_BYTES, 'อัปโหลดรูปไม่สำเร็จ กรุณาลองใหม่');
 }
 
-/** Reads a stored landing image by its file name. */
-export function readLandingImage(name: string) {
+/** Reads a stored landing image by its file name. Payment QR files share the bucket but are not public. */
+export async function readLandingImage(name: string) {
+  if (PAYMENT_QR_NAME.test(name)) return null;
   return readImage(LANDING_BUCKET, name);
 }
 
@@ -104,5 +105,28 @@ export function readLandingImage(name: string) {
 export async function listLandingImages(limit = 60): Promise<string[]> {
   const { data, error } = await db().storage.from(LANDING_BUCKET).list('', { limit, sortBy: { column: 'created_at', order: 'desc' } });
   if (error || !data) return [];
-  return data.map((f) => f.name).filter((n) => NAME_PATTERN.test(n));
+  return data.map((f) => f.name).filter((n) => NAME_PATTERN.test(n) && !PAYMENT_QR_NAME.test(n));
+}
+
+const PAYMENT_QR_OWNER = 'paymentqr';
+/** Bank / PromptPay QR shown at checkout: `paymentqr-<time>.<ext>`, kept in the landing bucket (no extra bucket to create). */
+export const PAYMENT_QR_NAME = /^paymentqr-[a-z0-9]+\.(jpg|png|webp)$/i;
+/** A QR picture is small; this only stops oversized raw files. */
+export const MAX_PAYMENT_QR_BYTES = 2 * 1024 * 1024;
+
+/** Validates and stores the payment QR uploaded from `/admin/settings`. */
+export function savePaymentQrImage(file: File): Promise<SaveResult> {
+  return saveImage(LANDING_BUCKET, PAYMENT_QR_OWNER, file, MAX_PAYMENT_QR_BYTES, 'อัปโหลด QR ไม่สำเร็จ กรุณาลองใหม่');
+}
+
+/** Reads the payment QR by its file name; any other file in the bucket is refused. */
+export async function readPaymentQrImage(name: string) {
+  if (!PAYMENT_QR_NAME.test(name)) return null;
+  return readImage(LANDING_BUCKET, name);
+}
+
+/** Removes a payment QR that was replaced or taken down. Failures are only logged. */
+export async function deletePaymentQrImage(name: string): Promise<void> {
+  if (!PAYMENT_QR_NAME.test(name)) return;
+  await deleteImage(LANDING_BUCKET, name);
 }

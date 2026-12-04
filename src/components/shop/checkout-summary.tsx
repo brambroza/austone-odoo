@@ -5,9 +5,10 @@ import { useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { BankAccounts } from '@/components/shop/bank-accounts';
+import { BankAccounts, PaymentQr } from '@/components/shop/bank-accounts';
 import { SlipField } from '@/components/shop/slip-upload';
 import type { WireTransferInfo } from '@/lib/odoo/wire-transfer';
+import type { PaymentQrView } from '@/lib/shop/payment-qr';
 import { baht } from '@/lib/shop/catalog';
 import { creditAfterOrder } from '@/lib/shop/credit';
 import type { PaymentMethod } from '@/lib/shop/types';
@@ -25,9 +26,10 @@ type Bill = { subtotal: number; cashDiscount: number; freightDiscount: number; c
  * `cashPercent` labels the cash discount when every discounted line has the same %.
  * The freight discount of the delivery method is already in both totals (it does not depend on the method).
  * Cash: the dealer transfers to the accounts from Odoo's Wire Transfer provider (`bank`) and attaches the slip here first; the order is sent with it (`slip` field).
+ * `qr` (uploaded on /admin/settings) is shown above the accounts when set.
  */
-export function CheckoutSummary({ credit, creditLocked = null, creditWarning = null, creditBill, cashBill, cashPercent, creditLine, lineCount, blocked, bank }: {
-  bank: WireTransferInfo; credit: boolean; creditLocked?: string | null; creditWarning?: string | null; creditBill: Bill; cashBill: Bill; cashPercent: number | null; creditLine: { limit: number | null; used: number } | null; lineCount: number; blocked: string | null;
+export function CheckoutSummary({ credit, creditLocked = null, creditWarning = null, creditBill, cashBill, cashPercent, creditLine, lineCount, blocked, bank, qr = null }: {
+  bank: WireTransferInfo; qr?: PaymentQrView | null; credit: boolean; creditLocked?: string | null; creditWarning?: string | null; creditBill: Bill; cashBill: Bill; cashPercent: number | null; creditLine: { limit: number | null; used: number } | null; lineCount: number; blocked: string | null;
 }) {
   const [method, setMethod] = useState<PaymentMethod>(credit && !creditLocked ? 'CREDIT' : 'CASH');
   // Reset on switching to credit: the slip picker unmounts and drops its file.
@@ -67,7 +69,7 @@ export function CheckoutSummary({ credit, creditLocked = null, creditWarning = n
           </label>
         </fieldset>
       )}
-      {method === 'CASH' && <CashPayment total={cashBill.total} bank={bank} onSlipChange={setSlipPicked} />}
+      {method === 'CASH' && <CashPayment total={cashBill.total} bank={bank} qr={qr} onSlipChange={setSlipPicked} />}
       {/* Phones/tablets: fixed above the bottom nav (md+ has no bottom nav). Desktop: inline at the end of the form. */}
       <div className="flex items-center justify-between gap-3 border-t border-border pt-3 max-lg:fixed max-lg:inset-x-0 max-lg:bottom-14 max-lg:z-30 max-lg:bg-card max-lg:px-4 max-lg:pb-3 max-lg:shadow-[0_-6px_18px_rgb(0_0_0/0.06)] md:max-lg:bottom-0">
         <div className="min-w-0">
@@ -83,8 +85,8 @@ export function CheckoutSummary({ credit, creditLocked = null, creditWarning = n
   );
 }
 
-/** Bank accounts, the amount to transfer and the slip picker; the slip is required before ordering cash. */
-function CashPayment({ total, bank, onSlipChange }: { total: number; bank: WireTransferInfo; onSlipChange: (picked: boolean) => void }) {
+/** Payment QR (when set), bank accounts, the amount to transfer and the slip picker; the slip is required before ordering cash. */
+function CashPayment({ total, bank, qr, onSlipChange }: { total: number; bank: WireTransferInfo; qr: PaymentQrView | null; onSlipChange: (picked: boolean) => void }) {
   const { pending } = useFormStatus();
   return (
     <section className="space-y-3 rounded-lg border border-border p-3">
@@ -92,6 +94,7 @@ function CashPayment({ total, bank, onSlipChange }: { total: number; bank: WireT
         <h3 className="text-sm font-semibold">โอนเงินแล้วแนบสลิป</h3>
         <p className="text-xs text-muted-foreground">ยอดโอน <span className="font-bold text-foreground">{baht(total)}</span> · แนบสลิปก่อนกดยืนยันสั่งซื้อ ฝ่ายขายตรวจสลิปแล้วจึงยืนยันออเดอร์และส่งเข้าระบบ</p>
       </div>
+      {qr && <PaymentQr qr={qr} amount={baht(total)} />}
       <BankAccounts accounts={bank.accounts} error={bank.error} />
       <SlipField disabled={pending} onChange={onSlipChange} />
     </section>

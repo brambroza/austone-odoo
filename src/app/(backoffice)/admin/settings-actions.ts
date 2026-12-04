@@ -16,6 +16,8 @@ import { sendMail, verifyMailConfig } from '@/lib/mail/send';
 import { testEmail } from '@/lib/mail/templates';
 import { SITE } from '@/lib/seo';
 import { MAX_OVERDUE_GRACE_DAYS, getCreditPolicy, saveCreditPolicy } from '@/lib/shop/credit-policy';
+import { MAX_PAYMENT_QR_LABEL, clearPaymentQr, getPaymentQr, savePaymentQr } from '@/lib/shop/payment-qr';
+import { deletePaymentQrImage, savePaymentQrImage } from '@/lib/shop/uploads';
 
 const PAGE = '/admin/settings';
 
@@ -212,4 +214,47 @@ export async function saveCreditPolicyAction(formData: FormData) {
   revalidatePath('/shop', 'layout');
   await flash('บันทึกนโยบายเครดิตแล้ว', { icon: 'save', description: `ผ่อนผัน ${parsed.data.graceDays} วันหลังครบกำหนด จากนั้นปิดสั่งเครดิต` });
   redirect(`${PAGE}?saved=1#credit`);
+}
+
+const paymentQrSchema = z.object({
+  label: z.string().trim().max(MAX_PAYMENT_QR_LABEL, `คำอธิบายใต้ QR ยาวไม่เกิน ${MAX_PAYMENT_QR_LABEL} ตัวอักษร`),
+});
+
+/**
+ * Saves the bank / PromptPay QR shown to dealers paying a cash order. A new picture replaces the
+ * current one (the old file is removed); without a new picture only the caption changes.
+ */
+export async function savePaymentQrAction(formData: FormData) {
+  const actor = await requireAdmin();
+  const parsed = paymentQrSchema.safeParse({ label: String(formData.get('label') ?? '') });
+  if (!parsed.success) fail(parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ถูกต้อง');
+  const before = await getPaymentQr();
+  const upload = formData.get('qr');
+  let file = before.file;
+  if (upload instanceof File && upload.size > 0) {
+    const saved = await savePaymentQrImage(upload);
+    if (!saved.ok) fail(saved.reason);
+    file = saved.name;
+  }
+  if (!file) fail('เลือกรูป QR ก่อนบันทึก');
+  await savePaymentQr({ file, label: parsed.data.label }, actor.id);
+  if (before.file && before.file !== file) await deletePaymentQrImage(before.file);
+  await audit(actor.id, 'settings.payment_qr', 'AppSetting', 'payment-qr', { file: { from: before.file, to: file }, label: parsed.data.label });
+  revalidatePath('/admin', 'layout');
+  revalidatePath('/shop', 'layout');
+  await flash('บันทึก QR ชำระเงินแล้ว', { icon: 'save', description: 'ร้านค้าเห็น QR ในขั้นตอนชำระเงินสด' });
+  redirect(`${PAGE}?saved=1#payment-qr`);
+}
+
+/** Takes the payment QR down; checkout goes back to the bank account list only. */
+export async function clearPaymentQrAction() {
+  const actor = await requireAdmin();
+  const before = await getPaymentQr();
+  await clearPaymentQr();
+  if (before.file) await deletePaymentQrImage(before.file);
+  await audit(actor.id, 'settings.payment_qr_clear', 'AppSetting', 'payment-qr', { file: before.file });
+  revalidatePath('/admin', 'layout');
+  revalidatePath('/shop', 'layout');
+  await flash('นำ QR ชำระเงินออกแล้ว', { type: 'info', icon: 'sync' });
+  redirect(`${PAGE}#payment-qr`);
 }

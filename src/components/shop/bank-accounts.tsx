@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, Download } from 'lucide-react';
 import { notify } from '@/components/ui/notify';
 import type { BankAccount } from '@/lib/shop/bank-accounts';
+import type { PaymentQrView } from '@/lib/shop/payment-qr';
 
 /** Copies the account number without dashes so it pastes straight into a banking app. */
 function CopyButton({ value }: { value: string }) {
@@ -72,6 +73,29 @@ export function BankAccounts({ accounts, error = false }: { accounts: BankAccoun
           </li>
         ))}
       </ol>
+    </div>
+  );
+}
+
+/**
+ * "สแกน QR เพื่อชำระเงิน": the bank / PromptPay QR uploaded on `/admin/settings`, with the amount to
+ * key in (the QR carries no amount) and a link to save the picture for the banking app's "scan from gallery".
+ */
+export function PaymentQr({ qr, amount }: { qr: PaymentQrView; amount?: string }) {
+  return (
+    <div>
+      <h3 className="mb-2 text-sm font-semibold">สแกน QR เพื่อชำระเงิน</h3>
+      <div className="flex flex-wrap items-center gap-4">
+        {/* Plain <img>: served by an authenticated route that next/image cannot fetch. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={qr.src} alt={qr.label ? `QR ชำระเงิน ${qr.label}` : 'QR ชำระเงิน'} className="size-44 rounded-lg border border-border bg-white object-contain p-1" />
+        <div className="min-w-0 space-y-1.5 text-xs text-muted-foreground">
+          {qr.label && <p className="text-sm font-medium text-foreground">{qr.label}</p>}
+          {amount && <p>กรอกยอดโอน <span className="font-bold text-foreground">{amount}</span> ในแอปธนาคาร</p>}
+          <p>สแกนแล้วบันทึกสลิป แนบสลิปด้านล่าง</p>
+          <a href={qr.src} download="payment-qr" className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 font-medium hover:bg-muted"><Download className="size-3.5" /> บันทึกรูป QR</a>
+        </div>
+      </div>
     </div>
   );
 }

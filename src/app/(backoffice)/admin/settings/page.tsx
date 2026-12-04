@@ -19,6 +19,10 @@ import { saveCreditPolicyAction } from '../settings-actions';
 import { MAX_OVERDUE_GRACE_DAYS, getCreditPolicy } from '@/lib/shop/credit-policy';
 import { addDays, thaiDate as thaiDayText } from '@/lib/shop/credit';
 import { DatePicker } from '@/components/ui/date-picker';
+import { QrCode, Trash2 } from 'lucide-react';
+import { clearPaymentQrAction, savePaymentQrAction } from '../settings-actions';
+import { MAX_PAYMENT_QR_LABEL, getPaymentQr, paymentQrUrl } from '@/lib/shop/payment-qr';
+import { PaymentQrField } from '@/components/admin/payment-qr-field';
 
 type Search = { error?: string; saved?: string };
 
@@ -52,8 +56,9 @@ function expiryBadge(expiresAt: string | null) {
  */
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const [, params] = await Promise.all([requireAdmin(), searchParams]);
-  const [conn, line, mail, creditPolicy] = await Promise.all([getOdooConnection(), getLineConfig(), getMailConfig(), getCreditPolicy()]);
+  const [conn, line, mail, creditPolicy, paymentQr] = await Promise.all([getOdooConnection(), getLineConfig(), getMailConfig(), getCreditPolicy(), getPaymentQr()]);
   const policyUpdatedBy = creditPolicy.updatedById ? await findUserById(creditPolicy.updatedById) : null;
+  const qrUpdatedBy = paymentQr.updatedById ? await findUserById(paymentQr.updatedById) : null;
   const exampleDue = '2026-11-05';
   const mailOn = mailConfigured(mail);
   const configured = Boolean(conn.url && conn.db && conn.username && conn.apiKey);
@@ -279,6 +284,38 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </ul>
             <p>แจ้งเตือนอัตโนมัติทุกเช้า (cron): วันแรกที่เลยกำหนด, ก่อนล็อก 3 วัน, ก่อนล็อก 1 วัน และวันที่ล็อก · ทีมงานได้สรุปในกลุ่ม LINE และกระดิ่งหลังบ้าน</p>
             {creditPolicy.updatedAt && <p>บันทึกล่าสุด {fmt.format(new Date(creditPolicy.updatedAt))}{policyUpdatedBy ? ` โดย ${policyUpdatedBy.name}` : ''}</p>}
+          </div>
+        </div>
+      </section>
+
+      <section id="payment-qr" className="rounded-xl border border-border bg-card">
+        <h2 className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 text-sm font-semibold">
+          <span className="flex items-center gap-2"><QrCode className="size-4 text-primary-ink" /> QR ชำระเงิน · แสดงตอนสั่งซื้อเงินสด</span>
+          <Badge variant="outline" className={cn('border-transparent', paymentQr.file ? 'bg-emerald-500/15 text-emerald-700' : 'bg-muted text-muted-foreground')}>{paymentQr.file ? 'กำลังแสดง' : 'ยังไม่ได้ตั้ง'}</Badge>
+        </h2>
+        <div className="grid gap-4 p-4 text-sm lg:grid-cols-[1fr_320px]">
+          <div className="space-y-3">
+            <form action={savePaymentQrAction} className="space-y-3">
+              <PaymentQrField current={paymentQr.file ? paymentQrUrl(paymentQr.file) : null} />
+              <label className={label}>คำอธิบายใต้ QR (ไม่บังคับ)
+                <Input name="label" defaultValue={paymentQr.label} maxLength={MAX_PAYMENT_QR_LABEL} placeholder="เช่น พร้อมเพย์ บจก. ... / ธนาคารกสิกรไทย" className={field} />
+              </label>
+              <Button type="submit" size="sm"><Save /> บันทึก QR</Button>
+            </form>
+            {paymentQr.file && (
+              <form action={clearPaymentQrAction}>
+                <Button type="submit" size="sm" variant="outline" className="text-destructive"><Trash2 /> นำ QR ออก</Button>
+              </form>
+            )}
+          </div>
+          <div className="space-y-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+            <p className="font-semibold text-foreground">แสดงที่ไหน</p>
+            <ul className="list-disc space-y-1 pl-4">
+              <li>ตะกร้า (ขั้นตอนชำระเงิน) เมื่อร้านเลือก “เงินสด” อยู่เหนือรายการเลขบัญชี</li>
+              <li>หน้าออเดอร์ที่ยังรอแนบสลิป และตอนร้านเครดิตแจ้งโอนชำระ</li>
+            </ul>
+            <p>ใช้ QR ของบัญชีบริษัทแบบไม่ระบุยอด (ร้านกรอกยอดเองในแอปธนาคาร) · รูป JPG, PNG, WebP ไม่เกิน 2 MB · เลขบัญชียังมาจาก Odoo (Wire Transfer) ตามเดิม</p>
+            {paymentQr.updatedAt && <p>บันทึกล่าสุด {fmt.format(new Date(paymentQr.updatedAt))}{qrUpdatedBy ? ` โดย ${qrUpdatedBy.name}` : ''}</p>}
           </div>
         </div>
       </section>

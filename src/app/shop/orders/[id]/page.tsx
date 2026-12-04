@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChevronLeft, FileDown, FileText, RotateCcw } from 'lucide-react';
-import { BankAccounts } from '@/components/shop/bank-accounts';
+import { BankAccounts, PaymentQr } from '@/components/shop/bank-accounts';
+import { getPaymentQrView } from '@/lib/shop/payment-qr';
 import { OrderTimeline } from '@/components/shop/order-timeline';
 import { SlipUpload } from '@/components/shop/slip-upload';
 import { CreditPaymentForm } from '@/components/shop/credit-payment-form';
@@ -39,6 +40,7 @@ export default async function OrderDetailPage({ params, searchParams }: { params
   // Credit dealers pay per order from this page once sales confirmed it; cash orders show the bank list until the slip is checked.
   const payCredit = canPayCredit(order);
   const bank = (order.status === 'PENDING' && order.paymentMethod === 'CASH' && !order.payment.verifiedAt) || payCredit ? await getWireTransferAccounts() : null;
+  const qr = bank ? await getPaymentQrView() : null;
   const payments = creditPayments(order);
   // Cash slip stays visible (read-only) after the order is confirmed; while PENDING the payment section above shows it.
   const paidSlip = cashSlip(order);
@@ -74,7 +76,7 @@ export default async function OrderDetailPage({ params, searchParams }: { params
           ) : (
             <p className="mt-1 text-sm text-muted-foreground">ยอดโอน <span className="font-bold text-foreground">{baht(order.total)}</span> · ยังไม่ได้แนบสลิป ออเดอร์จะถูกยืนยันหลังตรวจสลิปแล้ว</p>
           )}
-          {bank && <div className="mt-3 border-t border-border pt-3"><BankAccounts accounts={bank.accounts} error={bank.error} /></div>}
+          {bank && <div className="mt-3 space-y-3 border-t border-border pt-3">{qr && <PaymentQr qr={qr} amount={baht(order.total)} />}<BankAccounts accounts={bank.accounts} error={bank.error} /></div>}
           {order.payment.slipFile && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={`/api/proto/uploads/${order.payment.slipFile}`} alt="สลิปโอนเงิน" className="mt-2 max-h-56 rounded-lg border border-border object-contain" />
@@ -143,6 +145,7 @@ export default async function OrderDetailPage({ params, searchParams }: { params
           )}
           {payCredit && (
             <div className="mt-3 border-t border-sky-500/20 pt-3">
+              {bank && qr && <div className="mb-3"><PaymentQr qr={qr} amount={baht(outstanding)} /></div>}
               {bank && <BankAccounts accounts={bank.accounts} error={bank.error} />}
               <h3 className="mb-2 mt-3 text-sm font-semibold">แจ้งโอนชำระ</h3>
               <CreditPaymentForm orderId={order.id} outstanding={outstanding} action={submitCreditPaymentAction} />
