@@ -7,7 +7,7 @@ import { audit } from '@/lib/auth/audit';
 import { requirePermission } from '@/lib/auth/session';
 import { flash } from '@/lib/flash';
 import { bonusSettings, JFC_2569_TIERS, normalizeTiers } from '@/lib/commission/bonus';
-import { isInvoiceRate, isValidOn, rateLabel, stepProblems } from '@/lib/commission/calc';
+import { isInvoiceRate, isValidOn, parseRateChoice, rateLabel, stepProblems } from '@/lib/commission/calc';
 import { fetchPricelists } from '@/lib/commission/odoo';
 import { endDateProblem, isIsoDate, isPeriod, periodDates, shiftPeriod, thaiDay, todayBangkok } from '@/lib/commission/period';
 import { statementSettings } from '@/lib/commission/statement';
@@ -701,6 +701,9 @@ const invoiceRateSchema = z.object({
   reason: z.string().trim().min(1, 'ต้องระบุเหตุผลที่แก้อัตรา').max(200),
 }).refine((r) => r.kind === 'PER_UNIT' || r.value <= 100, 'อัตรา % ต้องไม่เกิน 100').refine((r) => r.kind !== 'PER_UNIT' || r.value <= 100_000, 'บาทต่อหน่วยสูงเกินไป');
 
+/** Value of the form's rate picker that means "typed by hand" instead of a rate already set up. */
+const CUSTOM_RATE = 'custom';
+
 /** Back to the invoice's drill-down in the run page, with a message. */
 function backToInvoice(formData: FormData, extra: Record<string, string>): never {
   const keep = Object.fromEntries(['rep', 'inv'].flatMap((k) => (field(formData, k) ? [[k, field(formData, k)]] : [])));
@@ -715,8 +718,8 @@ async function recalculated(source: CommissionSource, period: string, done: stri
 }
 
 /**
- * Fixes the rate of one invoice (every line, or one product of it) by hand, with a reason, when the
- * normal rules give the wrong rate. Replaces an earlier fix of the same scope. Only while the
+ * Fixes the rate of one invoice (every line, or one product of it), with a reason, when the normal
+ * rules give the wrong rate: either a rate already set up, picked from the list, or one typed by hand. Replaces an earlier fix of the same scope. Only while the
  * period's run is a draft; names come from the period's ledger, not the form.
  */
 export async function saveInvoiceRateAction(formData: FormData) {
@@ -727,9 +730,12 @@ export async function saveInvoiceRateAction(formData: FormData) {
   const run = await repo.getRun(source.id, period);
   if (!run || run.status !== 'DRAFT') backToInvoice(formData, { error: 'แก้อัตราได้เฉพาะรอบที่เป็นร่าง' });
   const productText = field(formData, 'productId');
+  const preset = field(formData, 'preset');
+  const picked = preset === CUSTOM_RATE ? { kind: field(formData, 'kind'), value: numberField(formData, 'value') } : parseRateChoice(preset);
+  if (!picked) backToInvoice(formData, { error: 'เลือกอัตราที่จะใช้กับบิลนี้' });
   const parsed = invoiceRateSchema.safeParse({
     invoiceId: Number(field(formData, 'inv')), productId: productText ? Number(productText) : null,
-    kind: field(formData, 'kind'), value: numberField(formData, 'value'), reason: field(formData, 'reason'),
+    kind: picked!.kind, value: picked!.value, reason: field(formData, 'reason'),
   });
   if (!parsed.success) backToInvoice(formData, { error: parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ถูกต้อง' });
   const input = parsed.data!;

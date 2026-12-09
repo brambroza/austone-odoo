@@ -18,7 +18,7 @@ import { findUserById } from '@/lib/auth/users';
 import { blockingIssues, excludedReasonOf, rateLabel } from '@/lib/commission/calc';
 import { commissionContext, ctxQuery } from '@/lib/commission/context';
 import { isPeriod, periodDates, periodLabel, shiftPeriod, thaiDay, type PeriodCalendar } from '@/lib/commission/period';
-import { lineFormula, type LineFormula } from '@/lib/commission/explain';
+import { lineFormula, rateChoices, type LineFormula, type RateChoice } from '@/lib/commission/explain';
 import { commissionByInvoice, insertLinkedDocs, invoiceKeyOf, receiptsPaying, type InvoiceCommissionRow, type LinkedRow } from '@/lib/commission/report';
 import { targetNote } from '@/lib/commission/target-mode';
 import { getRun, listAdjustments, listLedger, listLinkedDocs, listRates, listReps, listSaleOrders } from '@/lib/commission/repo';
@@ -296,6 +296,7 @@ export default async function CommissionRunPage({ params, searchParams }: { para
             <InvoiceRateCard invoiceId={Number(sp.inv)} invoiceName={repLines.find((l) => String(l.invoiceId) === sp.inv)?.invoiceName ?? `#${sp.inv}`}
               products={[...new Map(repLines.filter((l) => String(l.invoiceId) === sp.inv && l.productId !== null).map((l) => [l.productId!, l.productName ?? `#${l.productId}`])).entries()]}
               rates={liveRates.filter((r) => String(r.odooInvoiceId ?? '') === sp.inv)}
+              choices={rateChoices(liveRates)}
               canEdit={status === 'DRAFT' && can(role, 'commission.manage')}
               hidden={<>{hidden}<input type="hidden" name="rep" value={String(drillRep)} /><input type="hidden" name="inv" value={sp.inv} /></>} />
           )}
@@ -408,8 +409,8 @@ function LinkedInvoiceRow({ row: { doc, countedIn } }: { row: LinkedRow }) {
  * Rate fixed by hand on the invoice being viewed (all its lines, or one product), with the reason:
  * replaces the matched rate; special-price % and the overdue step still apply. Saving recalculates.
  */
-function InvoiceRateCard({ invoiceId, invoiceName, products, rates, canEdit, hidden }: {
-  invoiceId: number; invoiceName: string; products: [number, string][]; rates: CommissionRate[]; canEdit: boolean; hidden: ReactNode;
+function InvoiceRateCard({ invoiceId, invoiceName, products, rates, choices, canEdit, hidden }: {
+  invoiceId: number; invoiceName: string; products: [number, string][]; rates: CommissionRate[]; choices: RateChoice[]; canEdit: boolean; hidden: ReactNode;
 }) {
   const field = 'h-9 rounded-lg border border-border bg-background px-2 text-sm';
   return (
@@ -431,18 +432,26 @@ function InvoiceRateCard({ invoiceId, invoiceName, products, rates, canEdit, hid
           </ul>
         )}
       {canEdit && (
-        <form action={saveInvoiceRateAction} className="flex flex-wrap items-end gap-2" key={invoiceId}>
+        <form action={saveInvoiceRateAction} className="group flex flex-wrap items-end gap-2" key={invoiceId}>
           {hidden}
           <select name="productId" aria-label="ใช้กับ" className={field} defaultValue="">
             <option value="">ทุกสินค้าในบิล</option>
             {products.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
-          <select name="kind" aria-label="ชนิดอัตรา" className={field} defaultValue="PERCENT">
-            <option value="PERCENT">% ของยอดก่อน VAT</option>
-            <option value="PERCENT_GROSS">% ของยอดรวม VAT</option>
-            <option value="PER_UNIT">บาท / หน่วย</option>
+          <select name="preset" required aria-label="อัตราที่จะใช้" className={cn(field, 'max-w-full')} defaultValue={choices.length ? '' : 'custom'}>
+            <option value="" disabled>— เลือกอัตราที่กำหนดไว้ —</option>
+            {choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+            <option value="custom">กำหนดเอง (คีย์ตัวเลข)</option>
           </select>
-          <input name="value" type="number" step="0.0001" min="0" required placeholder="เช่น 0.9" aria-label="อัตรา" className={cn(field, 'w-28 text-right')} />
+          {/* Shown only while "กำหนดเอง" is picked; the action ignores these otherwise. */}
+          <span className="hidden flex-wrap items-end gap-2 group-has-[option[value=custom]:checked]:flex">
+            <select name="kind" aria-label="ชนิดอัตรา" className={field} defaultValue="PERCENT">
+              <option value="PERCENT">% ของยอดก่อน VAT</option>
+              <option value="PERCENT_GROSS">% ของยอดรวม VAT</option>
+              <option value="PER_UNIT">บาท / หน่วย</option>
+            </select>
+            <input name="value" type="number" step="0.0001" min="0" placeholder="เช่น 0.9" aria-label="อัตรา" className={cn(field, 'w-28 text-right')} />
+          </span>
           <input name="reason" required maxLength={200} placeholder="เหตุผล (บังคับ)" aria-label="เหตุผล" className={cn(field, 'min-w-56 flex-1')} />
           <Button type="submit" size="sm">บันทึกและคำนวณใหม่</Button>
         </form>

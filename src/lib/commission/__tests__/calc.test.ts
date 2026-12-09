@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockingIssues, calculateRun, isValidOn, lineCommission, pickRate, pickStepPercent, rateLabel, stepProblems, stepRangeLabel, type CalcInput } from '../calc';
+import { blockingIssues, calculateRun, isValidOn, lineCommission, parseRateChoice, pickRate, pickStepPercent, rateChoiceKey, rateLabel, stepProblems, stepRangeLabel, type CalcInput } from '../calc';
 import { statementSettings } from '../statement';
 import type { CommissionPricelist, CommissionRate, LedgerLine, OverdueStep } from '../types';
 
@@ -345,5 +345,13 @@ describe('calculateRun statement', () => {
     ]);
     // Pricelist 7 is not grouped, but a rate and a row name it, so no grouping warning.
     expect(r.issues.some((i) => i.message.includes('ราคาส่งพิเศษ'))).toBe(false);
+  });
+});
+
+describe('rate choice key', () => {
+  it('round-trips a rate and rejects anything else', () => {
+    expect(parseRateChoice(rateChoiceKey({ kind: 'PERCENT_GROSS', value: 0.6 }))).toEqual({ kind: 'PERCENT_GROSS', value: 0.6 });
+    expect(parseRateChoice('PER_UNIT:20')).toEqual({ kind: 'PER_UNIT', value: 20 });
+    for (const bad of ['', 'custom', 'PERCENT:', 'PERCENT:abc', 'PERCENT:-1', 'BONUS:1', 'PERCENT:1:2']) expect(parseRateChoice(bad)).toBeNull();
   });
 });

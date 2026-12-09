@@ -3,7 +3,7 @@
  * drill-down: which rate rule matched, then base × rate × special-price % × overdue step = commission.
  * Pure; reads only the line, its result and the rates the run was calculated with.
  */
-import { basicAmount, excludedReasonOf, stepRangeLabel } from './calc';
+import { basicAmount, excludedReasonOf, isInvoiceRate, rateChoiceKey, rateLabel, stepRangeLabel } from './calc';
 import { EXCLUDED_LABELS, PRICE_GROUP_LABELS, type CommissionRate, type LedgerLine, type LineResult } from './types';
 
 const money = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -34,6 +34,33 @@ export function rateScope(rate: Pick<CommissionRate, 'brand' | 'family' | 'price
   const product = `${rate.brand === '*' ? 'ทุกยี่ห้อ' : rate.brand}-${rate.family === '*' ? 'ทุกกลุ่ม' : rate.family}`;
   const price = rate.odooPricelistId !== null ? `pricelist ${rate.pricelistName ?? `#${rate.odooPricelistId}`}` : rate.priceGroup === '*' ? 'ทุกกลุ่มราคา' : PRICE_GROUP_LABELS[rate.priceGroup];
   return `${product} · ${price}`;
+}
+
+/** One rate a bill can reuse: what it pays, and which of the set-up rules pay it. */
+export interface RateChoice { key: string; label: string }
+
+/** Percent rates first, then baht per unit. */
+const KIND_ORDER: CommissionRate['kind'][] = ['PERCENT', 'PERCENT_GROSS', 'PER_UNIT'];
+
+/**
+ * The distinct rates already set up (rates fixed on a bill left out), smallest first, each labelled
+ * with what it pays and up to two of the rules that use it, for picking instead of typing.
+ */
+export function rateChoices(rates: readonly CommissionRate[]): RateChoice[] {
+  const groups = new Map<string, { rate: CommissionRate; scopes: Set<string> }>();
+  for (const rate of rates) {
+    if (isInvoiceRate(rate)) continue;
+    const key = rateChoiceKey(rate);
+    const group = groups.get(key) ?? { rate, scopes: new Set<string>() };
+    group.scopes.add(rateScope(rate));
+    groups.set(key, group);
+  }
+  return [...groups.entries()]
+    .sort(([, a], [, b]) => KIND_ORDER.indexOf(a.rate.kind) - KIND_ORDER.indexOf(b.rate.kind) || a.rate.value - b.rate.value)
+    .map(([key, { rate, scopes }]) => {
+      const names = [...scopes];
+      return { key, label: `${rateLabel(rate)} · ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` และอีก ${names.length - 2} กติกา` : ''}` };
+    });
 }
 
 export function lineFormula(line: LedgerLine, result: LineResult | undefined, rates: readonly CommissionRate[]): LineFormula {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lineFormula, rateScope } from '../explain';
+import { lineFormula, rateChoices, rateScope } from '../explain';
 import type { CommissionRate, LedgerLine, LineResult } from '../types';
 
 const line = (over: Partial<LedgerLine> = {}): LedgerLine => ({
@@ -49,5 +49,21 @@ describe('lineFormula', () => {
     expect(rateScope(rate({ odooProductId: 9, productName: 'ยาง A' }))).toBe('สินค้า ยาง A');
     expect(rateScope(rate({ odooInvoiceId: 5, invoiceName: 'IV69000123' }))).toBe('อัตราเฉพาะบิล IV69000123 · ทุกสินค้าในบิล');
     expect(rateScope(rate({ odooInvoiceId: 5, invoiceName: 'IV69000123', odooProductId: 9, productName: 'ยาง A' }))).toBe('อัตราเฉพาะบิล IV69000123 · สินค้า ยาง A');
+  });
+
+  it('lists the set-up rates once each for picking, without rates fixed on a bill', () => {
+    const choices = rateChoices([
+      rate({ id: 'a', value: 1.2 }),
+      rate({ id: 'b', family: 'TBR', odooPricelistId: null, pricelistName: null }),
+      rate({ id: 'c', odooProductId: 9, productName: 'ยาง A' }),
+      rate({ id: 'd', family: 'LTR', odooPricelistId: null, pricelistName: null }),
+      rate({ id: 'e', kind: 'PER_UNIT', value: 20, odooProductId: 9, productName: 'ยาง A' }),
+      rate({ id: 'f', value: 5, odooInvoiceId: 5, invoiceName: 'IV69000123' }),
+    ]);
+    expect(choices).toEqual([
+      { key: 'PERCENT:0.9', label: '0.9% · AT-TBR · ทุกกลุ่มราคา, สินค้า ยาง A และอีก 1 กติกา' },
+      { key: 'PERCENT:1.2', label: '1.2% · AT-PCR · pricelist ราคาปลีก' },
+      { key: 'PER_UNIT:20', label: '฿20/หน่วย · สินค้า ยาง A' },
+    ]);
   });
 });

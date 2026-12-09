@@ -110,6 +110,17 @@ export function rateLabel(rate: Pick<CommissionRate, 'kind' | 'value'>): string 
   return rate.kind === 'PERCENT_GROSS' ? `${rate.value}% (รวม VAT)` : `${rate.value}%`;
 }
 
+/** Form value naming a rate by what it pays ("PERCENT:0.9"), so a bill can reuse a rate already set up. */
+export const rateChoiceKey = (rate: Pick<CommissionRate, 'kind' | 'value'>): string => `${rate.kind}:${rate.value}`;
+
+/** Reads a {@link rateChoiceKey} back; null when the text is not one. */
+export function parseRateChoice(text: string): Pick<CommissionRate, 'kind' | 'value'> | null {
+  const [kind, value, ...rest] = text.split(':');
+  if (rest.length || !value?.trim() || (kind !== 'PERCENT' && kind !== 'PERCENT_GROSS' && kind !== 'PER_UNIT')) return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 ? { kind, value: amount } : null;
+}
+
 /** Commission before special-price and overdue-step scaling: % of base before VAT, % of base incl. VAT, or baht × qty. */
 export function basicAmount(rate: Pick<CommissionRate, 'kind' | 'value'>, line: Pick<LedgerLine, 'base' | 'gross' | 'qty'>): number {
   if (rate.kind === 'PER_UNIT') return line.qty * rate.value;
