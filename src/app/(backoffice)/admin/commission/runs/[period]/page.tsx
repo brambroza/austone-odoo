@@ -394,7 +394,6 @@ function LinkedInvoiceRow({ row: { doc, countedIn } }: { row: LinkedRow }) {
       </TableCell>
       <TableCell data-label="เงินเข้า" className="text-xs whitespace-normal">{thaiDay(doc.cashDate)} · {doc.receiptName}<span className="block">อ้างอิงในใบเสร็จ Odoo</span></TableCell>
       <TableCell data-label="สินค้า" className="text-xs whitespace-normal">{refund ? 'ตัดกับ ' : 'ปิดด้วย '}{doc.settledBy.map((x) => `${x.name} ${baht(x.amount)}`).join(', ') || '—'}</TableCell>
-      <TableCell data-label="รวม VAT" className="text-right text-xs tabular-nums">{baht(0)}</TableCell>
       <TableCell data-label="ก่อน VAT" className="text-right tabular-nums">{baht(0)}</TableCell>
       <TableCell data-label="นำมาคิด" className="text-right tabular-nums">{baht(0)}</TableCell>
       <TableCell data-label="ค่าคอม" className="text-right tabular-nums">
@@ -456,7 +455,7 @@ function InvoiceRateCard({ invoiceId, invoiceName, products, rates, canEdit, hid
 function InvoiceTable({ rows: allRows, formulas, lineHref }: { rows: (InvoiceCommissionRow | LinkedRow)[]; formulas: ReadonlyMap<string, { product: string; formula: LineFormula }[]> | null; lineHref: (invoiceId: number) => string }) {
   const rows = allRows.filter((r): r is InvoiceCommissionRow => !('linked' in r));
   const linkedCount = allRows.length - rows.length;
-  const total = rows.reduce((t, r) => ({ base: t.base + r.base, gross: t.gross + r.gross, counted: t.counted + r.counted, commission: t.commission + r.commission }), { base: 0, gross: 0, counted: 0, commission: 0 });
+  const total = rows.reduce((t, r) => ({ base: t.base + r.base, counted: t.counted + r.counted, commission: t.commission + r.commission }), { base: 0, counted: 0, commission: 0 });
   return (
     <TableCard>
       <Table>
@@ -465,14 +464,13 @@ function InvoiceTable({ rows: allRows, formulas, lineHref }: { rows: (InvoiceCom
             <TableHead>ใบแจ้งหนี้ / ลูกค้า</TableHead>
             <TableHead>เงินเข้า</TableHead>
             <TableHead>สินค้า</TableHead>
-            <TableHead className="text-right">รวม VAT</TableHead>
             <TableHead className="text-right">ก่อน VAT</TableHead>
             <TableHead className="text-right">นำมาคิด</TableHead>
             <TableHead className="text-right">ค่าคอม</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {allRows.length === 0 && <EmptyRow colSpan={7}>ไม่มีรายการ</EmptyRow>}
+          {allRows.length === 0 && <EmptyRow colSpan={6}>ไม่มีรายการ</EmptyRow>}
           {allRows.map((r) => ('linked' in r ? <LinkedInvoiceRow key={r.key} row={r} /> : (
             <Fragment key={r.key}>
             <TableRow className={cn(formulas && 'border-b-0', r.kind === 'RETRO' && 'bg-amber-500/5')}>
@@ -483,13 +481,12 @@ function InvoiceTable({ rows: allRows, formulas, lineHref }: { rows: (InvoiceCom
               </TableCell>
               <TableCell data-label="เงินเข้า" className="text-xs whitespace-normal">{thaiDay(r.cashDate)} · {r.receipts.join(', ')}<span className="block text-muted-foreground">{r.dueDate ? `ดิว ${thaiDay(r.dueDate)} · เกิน ${r.overdueDays ?? 0} วัน` : ''}</span></TableCell>
               <TableCell data-label="สินค้า" className="text-xs whitespace-normal">{r.families.join(', ') || '—'}<span className="block text-muted-foreground">{r.qty ? `${r.qty.toLocaleString('th-TH')} หน่วย · ` : ''}{r.lines} บรรทัด</span></TableCell>
-              <TableCell data-label="รวม VAT" className="text-right text-xs tabular-nums">{baht(r.gross)}</TableCell>
               <TableCell data-label="ก่อน VAT" className="text-right tabular-nums">{baht(r.base)}</TableCell>
               <TableCell data-label="นำมาคิด" className={cn('text-right tabular-nums', r.counted < r.base && 'text-amber-800')}>{baht(r.counted)}</TableCell>
               <TableCell data-label="ค่าคอม" className="text-right font-semibold tabular-nums">{baht(r.commission)}</TableCell>
             </TableRow>
             {formulas && <TableRow className={cn('border-b-2', r.kind === 'RETRO' && 'bg-amber-500/5')}>
-              <TableCell colSpan={7} className="pt-0 pb-2 whitespace-normal">
+              <TableCell colSpan={6} className="pt-0 pb-2 whitespace-normal">
                 <ul className="divide-y divide-border/60 rounded-lg border border-border/70 bg-muted/30">
                   {(formulas.get(r.key) ?? []).map((f, i) => <FormulaLine key={i} product={f.product} formula={f.formula} />)}
                 </ul>
@@ -502,7 +499,6 @@ function InvoiceTable({ rows: allRows, formulas, lineHref }: { rows: (InvoiceCom
           <tfoot>
             <TableRow className="bg-muted/40 font-semibold">
               <TableCell colSpan={3} className="text-right text-xs">รวม {rows.length} รายการ{linkedCount ? ` (ไม่รวมเอกสารอ้างอิง ${linkedCount} ใบ)` : ''}</TableCell>
-              <TableCell className="text-right text-xs tabular-nums">{baht(total.gross)}</TableCell>
               <TableCell className="text-right tabular-nums">{baht(total.base)}</TableCell>
               <TableCell className="text-right tabular-nums">{baht(total.counted)}</TableCell>
               <TableCell className="text-right tabular-nums">{baht(total.commission)}</TableCell>
