@@ -73,6 +73,21 @@ describe('pickRate', () => {
     expect(pickRate([...rates, rate({ id: 'prod-pl', odooProductId: 501, priceGroup: '*', odooPricelistId: 1 }), rate({ id: 'prod', odooProductId: 501, priceGroup: 'RETAIL' })], line({ pricelistId: 1 }), 'RETAIL')?.id).toBe('prod-pl');
   });
 
+  it('uses a rate fixed on the line invoice above every rule, per product before the whole bill', () => {
+    const bill = rate({ id: 'bill', brand: '*', family: '*', priceGroup: '*', odooInvoiceId: 1, invoiceName: 'INV/1', value: 2, validFrom: '2000-01-01' });
+    const billProduct = rate({ id: 'bill-502', brand: '*', family: '*', priceGroup: '*', odooInvoiceId: 1, odooProductId: 502, value: 3, validFrom: '2000-01-01' });
+    const rates = [...RATES, rate({ id: 'prod', odooProductId: 501, priceGroup: '*' }), bill, billProduct];
+    expect(pickRate(rates, line({}), 'RETAIL')?.id).toBe('bill');
+    expect(pickRate(rates, line({ productId: 502 }), 'RETAIL')?.id).toBe('bill-502');
+    // Another invoice, or no invoice id: the normal rules.
+    expect(pickRate(rates, line({ invoiceId: 2 }), 'RETAIL')?.id).toBe('prod');
+    expect(pickRate([...RATES, bill], line({ invoiceId: null }), 'RETAIL')?.id).toBe('pcr-r');
+    // A whole-bill rate needs no brand, price group or date match.
+    expect(pickRate([bill], line({ brand: 'X', pricelistId: null }), null)?.id).toBe('bill');
+    const r = lineCommission(line({}), { rates: [bill], steps: STEPS }, PRICELISTS[0]);
+    expect(r).toMatchObject({ rateId: 'bill', rateLabel: '2%', stepPercent: 110, commission: 2_200 });
+  });
+
   it('respects the validity window', () => {
     expect(isValidOn({ validFrom: '2026-01-01', validTo: '2026-10-07' }, '2026-10-08')).toBe(false);
     expect(isValidOn({ validFrom: '2026-01-01', validTo: '2026-10-08' }, '2026-10-08')).toBe(true);

@@ -15,17 +15,17 @@ import { can } from '@/lib/auth/permissions';
 import type { Role } from '@/lib/auth/roles';
 import { requirePermission } from '@/lib/auth/session';
 import { findUserById } from '@/lib/auth/users';
-import { blockingIssues, excludedReasonOf } from '@/lib/commission/calc';
+import { blockingIssues, excludedReasonOf, rateLabel } from '@/lib/commission/calc';
 import { commissionContext, ctxQuery } from '@/lib/commission/context';
 import { isPeriod, periodDates, periodLabel, shiftPeriod, thaiDay, type PeriodCalendar } from '@/lib/commission/period';
 import { lineFormula, type LineFormula } from '@/lib/commission/explain';
 import { commissionByInvoice, insertLinkedDocs, invoiceKeyOf, receiptsPaying, type InvoiceCommissionRow, type LinkedRow } from '@/lib/commission/report';
 import { targetNote } from '@/lib/commission/target-mode';
 import { getRun, listAdjustments, listLedger, listLinkedDocs, listRates, listReps, listSaleOrders } from '@/lib/commission/repo';
-import { BONUS_BASE_LABELS, BONUS_DOC_LABELS, EXCLUDED_LABELS, isSalesBase, OWNER_FROM_LABELS, PAYMENT_KIND_LABELS, RUN_STATUS_LABELS, RUN_STATUS_TONE, type RepResult, type RunResults } from '@/lib/commission/types';
+import { BONUS_BASE_LABELS, BONUS_DOC_LABELS, EXCLUDED_LABELS, isSalesBase, OWNER_FROM_LABELS, PAYMENT_KIND_LABELS, RUN_STATUS_LABELS, RUN_STATUS_TONE, type CommissionRate, type RepResult, type RunResults } from '@/lib/commission/types';
 import { baht } from '@/lib/shop/catalog';
 import { cn } from '@/lib/utils';
-import { addAdjustmentAction, calculateAction, deleteAdjustmentAction, runStepAction, savePeriodDatesAction, syncPeriodAction } from '../../actions';
+import { addAdjustmentAction, calculateAction, deleteAdjustmentAction, deleteInvoiceRateAction, runStepAction, saveInvoiceRateAction, savePeriodDatesAction, syncPeriodAction } from '../../actions';
 import { DatePicker } from '@/components/ui/date-picker';
 
 type Search = { source?: string; rep?: string; show?: string; view?: string; inv?: string; fx?: string; so?: string; saved?: string; error?: string };
@@ -52,7 +52,7 @@ export default async function CommissionRunPage({ params, searchParams }: { para
     sp.rep ? listLedger(source.id, period) : Promise.resolve([]),
     run?.submittedById ? findUserById(run.submittedById) : null,
     run?.approvedById ? findUserById(run.approvedById) : null,
-    sp.rep && !run?.snapshot?.rates ? listRates(source.id) : Promise.resolve([]),
+    sp.rep && (!run?.snapshot?.rates || sp.inv) ? listRates(source.id) : Promise.resolve([]),
     sp.rep ? listLinkedDocs(source.id, period) : Promise.resolve([]),
   ]);
   // Sale orders behind a rep's incentive: those the run was calculated with, else the last pull.
@@ -292,6 +292,13 @@ export default async function CommissionRunPage({ params, searchParams }: { para
               </Link>
             )}
           </nav>
+          {view === 'line' && sp.inv && (
+            <InvoiceRateCard invoiceId={Number(sp.inv)} invoiceName={repLines.find((l) => String(l.invoiceId) === sp.inv)?.invoiceName ?? `#${sp.inv}`}
+              products={[...new Map(repLines.filter((l) => String(l.invoiceId) === sp.inv && l.productId !== null).map((l) => [l.productId!, l.productName ?? `#${l.productId}`])).entries()]}
+              rates={liveRates.filter((r) => String(r.odooInvoiceId ?? '') === sp.inv)}
+              canEdit={status === 'DRAFT' && can(role, 'commission.manage')}
+              hidden={<>{hidden}<input type="hidden" name="rep" value={String(drillRep)} /><input type="hidden" name="inv" value={sp.inv} /></>} />
+          )}
           {view === 'invoice' ? <InvoiceTable rows={drillRows} formulas={showFormula ? formulasByInvoice : null} lineHref={(id) => drillHref({ view: 'line', inv: String(id) })} /> : (
           <TableCard>
             <Table>
@@ -395,6 +402,54 @@ function LinkedInvoiceRow({ row: { doc, countedIn } }: { row: LinkedRow }) {
         <span className="mt-1 block text-[11px] font-normal whitespace-normal">{countedIn.length ? `นับในใบเสร็จ ${countedIn.join(', ')}` : refund ? 'ใบลดหนี้ ไม่ใช่เงินสด' : 'ไม่มีเงินสด ไม่คิดค่าคอม'}</span>
       </TableCell>
     </TableRow>
+  );
+}
+
+/**
+ * Rate fixed by hand on the invoice being viewed (all its lines, or one product), with the reason:
+ * replaces the matched rate; special-price % and the overdue step still apply. Saving recalculates.
+ */
+function InvoiceRateCard({ invoiceId, invoiceName, products, rates, canEdit, hidden }: {
+  invoiceId: number; invoiceName: string; products: [number, string][]; rates: CommissionRate[]; canEdit: boolean; hidden: ReactNode;
+}) {
+  const field = 'h-9 rounded-lg border border-border bg-background px-2 text-sm';
+  return (
+    <section className="space-y-2 rounded-xl border border-amber-300 bg-amber-500/5 p-3 text-sm" aria-label={`อัตราเฉพาะบิล ${invoiceName}`}>
+      <h3 className="font-semibold">อัตราเฉพาะบิล {invoiceName}</h3>
+      <p className="text-xs text-muted-foreground">ใช้เมื่ออัตราตามกติกาไม่ตรงกับบิลนี้ · แทนที่อัตราปกติ (ยังคูณ % ราคาพิเศษ และ % ขั้นเกินดิวตามเดิม) · มีผลทุกงวดที่บิลนี้ถูกนับ รวมถึงปรับย้อนหลัง · บันทึกแล้วระบบคำนวณใหม่ให้</p>
+      {rates.length === 0
+        ? <p className="text-muted-foreground">ยังไม่มี · ใช้อัตราปกติ</p>
+        : (
+          <ul className="divide-y divide-border rounded-lg border border-border bg-background">
+            {rates.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-x-3 px-3 py-1.5">
+                <span className="font-medium">{r.odooProductId !== null ? r.productName ?? `สินค้า #${r.odooProductId}` : 'ทุกสินค้าในบิล'}</span>
+                <span className="tabular-nums">{rateLabel(r)}</span>
+                <span className="flex-1 text-muted-foreground">เหตุผล: {r.note ?? '—'}</span>
+                {canEdit && <form action={deleteInvoiceRateAction}>{hidden}<input type="hidden" name="id" value={r.id} /><IconSubmit label="ลบอัตราเฉพาะบิล" tone="danger" confirm="ลบอัตราเฉพาะบิลนี้ แล้วกลับไปใช้อัตราปกติ?"><Trash2 /></IconSubmit></form>}
+              </li>
+            ))}
+          </ul>
+        )}
+      {canEdit && (
+        <form action={saveInvoiceRateAction} className="flex flex-wrap items-end gap-2" key={invoiceId}>
+          {hidden}
+          <select name="productId" aria-label="ใช้กับ" className={field} defaultValue="">
+            <option value="">ทุกสินค้าในบิล</option>
+            {products.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <select name="kind" aria-label="ชนิดอัตรา" className={field} defaultValue="PERCENT">
+            <option value="PERCENT">% ของยอดก่อน VAT</option>
+            <option value="PERCENT_GROSS">% ของยอดรวม VAT</option>
+            <option value="PER_UNIT">บาท / หน่วย</option>
+          </select>
+          <input name="value" type="number" step="0.0001" min="0" required placeholder="เช่น 0.9" aria-label="อัตรา" className={cn(field, 'w-28 text-right')} />
+          <input name="reason" required maxLength={200} placeholder="เหตุผล (บังคับ)" aria-label="เหตุผล" className={cn(field, 'min-w-56 flex-1')} />
+          <Button type="submit" size="sm">บันทึกและคำนวณใหม่</Button>
+        </form>
+      )}
+      {!canEdit && <p className="text-xs text-muted-foreground">แก้ได้เฉพาะรอบที่เป็นร่าง และผู้มีสิทธิ์จัดการค่าคอม</p>}
+    </section>
   );
 }
 

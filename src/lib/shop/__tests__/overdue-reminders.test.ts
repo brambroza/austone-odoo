@@ -1,16 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/dealers/repo', () => ({ listDealers: vi.fn() }));
 vi.mock('@/lib/notify', () => ({ notifyDealer: vi.fn(), notifyStaffGroup: vi.fn() }));
 vi.mock('@/lib/notify/repo', () => ({ listNotifications: vi.fn() }));
+vi.mock('@/lib/settings/repo', () => ({ getSetting: vi.fn(), putSetting: vi.fn() }));
 vi.mock('../credit-line', () => ({ getCreditSummary: vi.fn() }));
 
 import { listDealers } from '@/lib/dealers/repo';
 import { notifyDealer, notifyStaffGroup } from '@/lib/notify';
 import { listNotifications } from '@/lib/notify/repo';
+import { getSetting, putSetting } from '@/lib/settings/repo';
 import type { OverdueSummary } from '../credit';
 import { getCreditSummary } from '../credit-line';
-import { reminderKind, reminderText, runOverdueReminders } from '../overdue-reminders';
+import { STAFF_SUMMARY_SETTING_KEY, reminderKind, reminderText, runOverdueReminders } from '../overdue-reminders';
 
 const base: OverdueSummary = { amount: 0, count: 0, oldestDueDate: null, source: 'odoo', graceDays: 10, grace: null };
 const inGrace = (lockDate: string): OverdueSummary => ({ ...base, grace: { amount: 8_000, count: 1, lockDate } });
@@ -51,6 +53,17 @@ describe('runOverdueReminders', () => {
     { id: 'd3', name: 'เงินสด', creditEnabled: false, odooPartnerId: 44 },
   ];
   const at = Date.parse('2026-11-06T02:00:00Z'); // 09:00 Thai, 6 Nov
+  const mark = (day: string) => ({ key: STAFF_SUMMARY_SETTING_KEY, value: { day }, updatedAt: '', updatedById: null });
+  const allInGrace = async () => ({ line: null, odooReceivable: null, openInvoices: null, overdue: inGrace('2026-11-16') });
+
+  beforeEach(() => {
+    vi.mocked(notifyDealer).mockReset();
+    vi.mocked(notifyStaffGroup).mockReset().mockResolvedValue(true);
+    vi.mocked(getSetting).mockReset().mockResolvedValue(null);
+    vi.mocked(putSetting).mockReset().mockResolvedValue(undefined);
+    vi.mocked(listDealers).mockResolvedValue(dealers as never);
+    vi.mocked(listNotifications).mockResolvedValue([]);
+  });
 
   it('notifies only on milestone days, once per day, and posts one staff summary', async () => {
     vi.mocked(listDealers).mockResolvedValue(dealers as never);
@@ -69,8 +82,6 @@ describe('runOverdueReminders', () => {
   });
 
   it('skips a reminder already sent today and counts failures without stopping', async () => {
-    vi.mocked(notifyDealer).mockClear();
-    vi.mocked(notifyStaffGroup).mockClear();
     vi.mocked(listDealers).mockResolvedValue(dealers as never);
     vi.mocked(getCreditSummary).mockImplementation(async ({ dealerId }) => {
       if (dealerId === 'd2') throw new Error('odoo down');
@@ -81,5 +92,46 @@ describe('runOverdueReminders', () => {
     expect(run).toEqual({ dealers: 2, inGrace: 1, locked: 0, notified: 0, failed: 1 });
     expect(notifyDealer).not.toHaveBeenCalled();
     expect(notifyStaffGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('posts the staff summary once per Thai day and records the day', async () => {
+    vi.mocked(getCreditSummary).mockImplementation(allInGrace as never);
+    await runOverdueReminders(at);
+    expect(notifyStaffGroup).toHaveBeenCalledTimes(1);
+    expect(putSetting).toHaveBeenCalledTimes(1);
+    expect(putSetting).toHaveBeenCalledWith(STAFF_SUMMARY_SETTING_KEY, { day: '2026-11-06' }, null);
+
+    // Next cron run the same day: the mark is there, nothing is pushed.
+    vi.mocked(getSetting).mockResolvedValue(mark('2026-11-06') as never);
+    await runOverdueReminders(at + 10 * 60_000);
+    expect(notifyStaffGroup).toHaveBeenCalledTimes(1);
+
+    // Next day: posted again.
+    await runOverdueReminders(at + 24 * 3_600_000);
+    expect(notifyStaffGroup).toHaveBeenCalledTimes(2);
+    expect(putSetting).toHaveBeenLastCalledWith(STAFF_SUMMARY_SETTING_KEY, { day: '2026-11-07' }, null);
+  });
+
+  it('releases the day when LINE did not take the summary, so the next run retries', async () => {
+    vi.mocked(getCreditSummary).mockImplementation(allInGrace as never);
+    vi.mocked(getSetting).mockResolvedValue(mark('2026-11-05') as never);
+    vi.mocked(notifyStaffGroup).mockResolvedValue(false);
+    await runOverdueReminders(at);
+    expect(vi.mocked(putSetting).mock.calls.map((call) => call[1])).toEqual([{ day: '2026-11-06' }, { day: '2026-11-05' }]);
+  });
+
+  it('skips the summary instead of repeating it when the mark cannot be read', async () => {
+    vi.mocked(getCreditSummary).mockImplementation(allInGrace as never);
+    vi.mocked(getSetting).mockRejectedValue(new Error('db down'));
+    const run = await runOverdueReminders(at);
+    expect(notifyStaffGroup).not.toHaveBeenCalled();
+    expect(run.inGrace).toBe(2);
+  });
+
+  it('does not touch the mark when no shop is overdue', async () => {
+    vi.mocked(getCreditSummary).mockResolvedValue({ line: null, odooReceivable: null, openInvoices: null, overdue: null } as never);
+    await runOverdueReminders(at);
+    expect(getSetting).not.toHaveBeenCalled();
+    expect(notifyStaffGroup).not.toHaveBeenCalled();
   });
 });

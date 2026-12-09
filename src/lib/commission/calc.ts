@@ -24,16 +24,28 @@ export function isValidOn(rule: { validFrom: string; validTo: string | null }, d
 
 const matches = (rule: string, value: string) => rule === '*' || rule.trim().toUpperCase() === value.trim().toUpperCase();
 
+/** True for a rate fixed by hand on one invoice (see `CommissionRate.odooInvoiceId`). */
+export const isInvoiceRate = (rate: Pick<CommissionRate, 'odooInvoiceId'>): boolean => rate.odooInvoiceId != null;
+
 /**
- * Most specific rate for a line on its invoice date: a per-product rate first, then the rate matching
- * the most of brand / family / price group ('*' matches anything). Ties go to the newest `validFrom`.
+ * Most specific rate for a line on its invoice date: a rate fixed on the line's own invoice first
+ * (for its product, else for the whole invoice), then a per-product rate, then the rate matching the
+ * most of brand / family / price group ('*' matches anything). Ties go to the newest `validFrom`.
  * A line without an invoice date gets no rate (credit-note lines carry the note's own date).
  */
-export function pickRate(rates: readonly CommissionRate[], line: Pick<LedgerLine, 'productId' | 'brand' | 'family' | 'invoiceDate'> & { pricelistId?: number | null }, group: PriceGroup | null): CommissionRate | null {
+export function pickRate(rates: readonly CommissionRate[], line: Pick<LedgerLine, 'productId' | 'brand' | 'family' | 'invoiceDate'> & { pricelistId?: number | null; invoiceId?: number | null }, group: PriceGroup | null): CommissionRate | null {
   const date = line.invoiceDate;
   if (!date) return null;
   let best: { rate: CommissionRate; score: number } | null = null;
   for (const rate of rates) {
+    if (isInvoiceRate(rate)) {
+      // Fixed by hand for this invoice: no date, brand or price condition.
+      if (rate.odooInvoiceId !== (line.invoiceId ?? null)) continue;
+      if (rate.odooProductId !== null && rate.odooProductId !== line.productId) continue;
+      const score = 1000 + (rate.odooProductId !== null ? 1 : 0);
+      if (!best || score > best.score || (score === best.score && rate.validFrom > best.rate.validFrom)) best = { rate, score };
+      continue;
+    }
     if (!isValidOn(rate, date)) continue;
     const pricelistId = rate.odooPricelistId ?? null;
     if (pricelistId !== null && pricelistId !== (line.pricelistId ?? null)) continue;

@@ -52,15 +52,20 @@ export async function notifyDealer(input: DealerNotification, line?: { rows?: { 
   return rowId;
 }
 
-/** Pushes a card to the staff LINE group (new orders, slips, failures). No inbox row: the bell computes those live. */
-export async function notifyStaffGroup(input: { title: string; body: string; href?: string; rows?: { label: string; value: string }[] }): Promise<void> {
+/**
+ * Pushes a card to the staff LINE group (new orders, slips, failures). No inbox row: the bell computes those live.
+ * Resolves true only when LINE accepted the push; false when no group is set or the push failed. Never throws.
+ */
+export async function notifyStaffGroup(input: { title: string; body: string; href?: string; rows?: { label: string; value: string }[] }): Promise<boolean> {
   try {
     const { adminGroupId } = await getLineConfig();
-    if (!adminGroupId) return;
+    if (!adminGroupId) return false;
     const result = await linePush(adminGroupId, [flexCard({ title: input.title, body: input.body, rows: input.rows, button: input.href ? { label: 'เปิดหลังบ้าน', url: absoluteUrl(input.href) } : undefined, accent: '#1f2937' })]);
     if (!result.ok) log.warn('staff group push failed', { error: result.error });
+    return result.ok;
   } catch (error) {
     log.error('staff group push failed', { error });
+    return false;
   }
 }
 

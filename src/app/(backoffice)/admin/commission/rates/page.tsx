@@ -8,7 +8,7 @@ import { CommissionHeader, NoSource, Notice } from '@/components/admin/commissio
 import { IconSubmit } from '@/components/admin/icon-submit';
 import { EmptyRow, TableCard } from '@/components/admin/list-kit';
 import { requirePermission } from '@/lib/auth/session';
-import { isValidOn, rateLabel } from '@/lib/commission/calc';
+import { isInvoiceRate, isValidOn, rateLabel } from '@/lib/commission/calc';
 import { commissionContext, ctxQuery } from '@/lib/commission/context';
 import { splitCategory } from '@/lib/commission/ledger';
 import { fetchCategories, fetchPricelists, searchProducts } from '@/lib/commission/odoo';
@@ -38,7 +38,10 @@ export default async function CommissionRatesPage({ searchParams }: { searchPara
   const source = ctx.source;
   // New rates start on the first day of the selected period, so they cover cash already in it.
   const periodStart = source ? periodDates(ctx.calendar, ctx.period).start : today;
-  const rates = source ? await listRates(source.id) : [];
+  const allRates = source ? await listRates(source.id) : [];
+  // Rates fixed by hand on one invoice are set and removed from the run page; listed apart below.
+  const rates = allRates.filter((r) => !isInvoiceRate(r));
+  const invoiceRates = allRates.filter(isInvoiceRate).sort((a, b) => (a.invoiceName ?? '').localeCompare(b.invoiceName ?? ''));
   const client = source ? tryClientFor(source) : null;
   const [categories, products, odooPricelists, mapped] = client && source
     ? await Promise.all([
@@ -136,6 +139,23 @@ export default async function CommissionRatesPage({ searchParams }: { searchPara
               </TableBody>
             </Table>
           </TableCard>
+
+          {invoiceRates.length > 0 && (
+            <section className="space-y-2 rounded-xl border border-amber-300 bg-amber-500/5 p-3 text-sm">
+              <h2 className="font-semibold">อัตราเฉพาะบิล ({invoiceRates.length}) · ชนะทุกอัตราด้านบน</h2>
+              <p className="text-xs text-muted-foreground">ตั้งหรือลบได้ที่หน้ารอบค่าคอม → รายละเอียดพนักงาน → กดเลขใบแจ้งหนี้</p>
+              <ul className="divide-y divide-border rounded-lg border border-border bg-background">
+                {invoiceRates.map((r) => (
+                  <li key={r.id} className="flex flex-wrap gap-x-3 px-3 py-1.5">
+                    <span className="font-medium">{r.invoiceName ?? `#${r.odooInvoiceId}`}</span>
+                    <span className="text-muted-foreground">{r.odooProductId !== null ? r.productName ?? `สินค้า #${r.odooProductId}` : 'ทุกสินค้าในบิล'}</span>
+                    <span className="tabular-nums">{rateLabel(r)}</span>
+                    <span className="text-muted-foreground">เหตุผล: {r.note ?? '—'}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <Link href={`${PATH}?${ctxQuery(ctx, { all: showAll ? undefined : '1' })}`} className="text-xs text-primary-ink underline">{showAll ? 'ซ่อนอัตราที่สิ้นสุดแล้ว' : 'แสดงอัตราที่สิ้นสุดแล้วด้วย'}</Link>
 
           <section id="rate-form" className="rounded-xl border border-border bg-card p-4">

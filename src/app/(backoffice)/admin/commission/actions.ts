@@ -7,7 +7,7 @@ import { audit } from '@/lib/auth/audit';
 import { requirePermission } from '@/lib/auth/session';
 import { flash } from '@/lib/flash';
 import { bonusSettings, JFC_2569_TIERS, normalizeTiers } from '@/lib/commission/bonus';
-import { isValidOn, rateLabel, stepProblems } from '@/lib/commission/calc';
+import { isInvoiceRate, isValidOn, rateLabel, stepProblems } from '@/lib/commission/calc';
 import { fetchPricelists } from '@/lib/commission/odoo';
 import { endDateProblem, isIsoDate, isPeriod, periodDates, shiftPeriod, thaiDay, todayBangkok } from '@/lib/commission/period';
 import { statementSettings } from '@/lib/commission/statement';
@@ -292,7 +292,8 @@ export async function seedDefaultsAction(formData: FormData) {
   const source = await sourceOf(path, formData);
   const validFrom = field(formData, 'validFrom');
   if (!isIsoDate(validFrom)) fail(path, formData, 'เลือกวันที่เริ่มใช้');
-  const [rates, steps] = await Promise.all([repo.listRates(source.id), repo.listSteps(source.id)]);
+  const [allRates, steps] = await Promise.all([repo.listRates(source.id), repo.listSteps(source.id)]);
+  const rates = allRates.filter((r) => !isInvoiceRate(r));
   const brand = field(formData, 'brand').toUpperCase() || 'AT';
   let added = 0;
   if (!rates.length) {
@@ -688,6 +689,81 @@ export async function deleteAdjustmentAction(formData: FormData) {
   await repo.deleteAdjustment(id, run!.id);
   await audit(actor.id, 'commission.adjustment.delete', 'CommissionAdjustment', id);
   back(path, formData, { saved: 'ลบรายการปรับแล้ว กดคำนวณใหม่เพื่อให้มีผล' });
+}
+
+// ---------- rate fixed on one invoice ----------
+
+const invoiceRateSchema = z.object({
+  invoiceId: z.number().int().positive('ไม่พบใบแจ้งหนี้'),
+  productId: z.number().int().positive().nullable(),
+  kind: z.enum(['PERCENT', 'PERCENT_GROSS', 'PER_UNIT']),
+  value: z.number().finite('กรอกอัตรา').min(0, 'อัตราต้องไม่ติดลบ'),
+  reason: z.string().trim().min(1, 'ต้องระบุเหตุผลที่แก้อัตรา').max(200),
+}).refine((r) => r.kind === 'PER_UNIT' || r.value <= 100, 'อัตรา % ต้องไม่เกิน 100').refine((r) => r.kind !== 'PER_UNIT' || r.value <= 100_000, 'บาทต่อหน่วยสูงเกินไป');
+
+/** Back to the invoice's drill-down in the run page, with a message. */
+function backToInvoice(formData: FormData, extra: Record<string, string>): never {
+  const keep = Object.fromEntries(['rep', 'inv'].flatMap((k) => (field(formData, k) ? [[k, field(formData, k)]] : [])));
+  back(runPath(formData), formData, { ...keep, view: 'line', ...extra });
+}
+
+/** Recalculates the draft run so a changed invoice rate shows at once; the message says how it went. */
+async function recalculated(source: CommissionSource, period: string, done: string): Promise<string> {
+  const result = await service.calculatePeriod(source, period).catch((error: unknown) => ({ ok: false as const, reason: errorText(error) }));
+  revalidatePath(BASE, 'layout');
+  return result.ok ? `${done} และคำนวณใหม่แล้ว` : `${done} แต่คำนวณใหม่ไม่สำเร็จ (${result.reason}) กดคำนวณอีกครั้ง`;
+}
+
+/**
+ * Fixes the rate of one invoice (every line, or one product of it) by hand, with a reason, when the
+ * normal rules give the wrong rate. Replaces an earlier fix of the same scope. Only while the
+ * period's run is a draft; names come from the period's ledger, not the form.
+ */
+export async function saveInvoiceRateAction(formData: FormData) {
+  const actor = await requirePermission('commission.manage');
+  const path = runPath(formData);
+  const source = await sourceOf(path, formData);
+  const period = periodOf(path, formData);
+  const run = await repo.getRun(source.id, period);
+  if (!run || run.status !== 'DRAFT') backToInvoice(formData, { error: 'แก้อัตราได้เฉพาะรอบที่เป็นร่าง' });
+  const productText = field(formData, 'productId');
+  const parsed = invoiceRateSchema.safeParse({
+    invoiceId: Number(field(formData, 'inv')), productId: productText ? Number(productText) : null,
+    kind: field(formData, 'kind'), value: numberField(formData, 'value'), reason: field(formData, 'reason'),
+  });
+  if (!parsed.success) backToInvoice(formData, { error: parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ถูกต้อง' });
+  const input = parsed.data!;
+  const lines = (await repo.listLedger(source.id, period)).filter((l) => l.invoiceId === input.invoiceId);
+  if (!lines.length) backToInvoice(formData, { error: 'ไม่พบใบแจ้งหนี้นี้ในรอบนี้' });
+  const productLine = input.productId !== null ? lines.find((l) => l.productId === input.productId) : undefined;
+  if (input.productId !== null && !productLine) backToInvoice(formData, { error: 'ไม่พบสินค้านี้ในใบแจ้งหนี้' });
+
+  const same = (await repo.listRates(source.id)).filter((r) => r.odooInvoiceId === input.invoiceId && r.odooProductId === input.productId);
+  for (const r of same) await repo.deleteRate(r.id, source.id);
+  const rate = {
+    sourceId: source.id, brand: '*', family: '*', priceGroup: '*' as const, odooPricelistId: null, pricelistName: null,
+    odooProductId: input.productId, productName: productLine?.productName ?? null, odooInvoiceId: input.invoiceId, invoiceName: lines[0].invoiceName,
+    kind: input.kind, value: input.value, validFrom: '2000-01-01', validTo: null, note: input.reason,
+  };
+  await repo.createRate(rate, actor.id);
+  await audit(actor.id, 'commission.rate.invoice.save', 'CommissionSource', source.id, { period, replaced: same.map((r) => ({ id: r.id, kind: r.kind, value: r.value, note: r.note })), ...rate });
+  backToInvoice(formData, { saved: await recalculated(source, period, `ตั้งอัตรา ${rateLabel(rate)} ให้ ${lines[0].invoiceName}${productLine ? ` (${productLine.productName})` : ''} แล้ว`) });
+}
+
+/** Removes a rate fixed on an invoice, so the normal rules apply again. Only while the run is a draft. */
+export async function deleteInvoiceRateAction(formData: FormData) {
+  const actor = await requirePermission('commission.manage');
+  const path = runPath(formData);
+  const source = await sourceOf(path, formData);
+  const period = periodOf(path, formData);
+  const run = await repo.getRun(source.id, period);
+  if (!run || run.status !== 'DRAFT') backToInvoice(formData, { error: 'ลบอัตราเฉพาะบิลได้เฉพาะรอบที่เป็นร่าง' });
+  const id = field(formData, 'id');
+  const rate = (await repo.listRates(source.id)).find((r) => r.id === id && r.odooInvoiceId != null);
+  if (!rate) backToInvoice(formData, { error: 'ไม่พบอัตราเฉพาะบิลนี้' });
+  await repo.deleteRate(id, source.id);
+  await audit(actor.id, 'commission.rate.invoice.delete', 'CommissionRate', id, { period, invoiceName: rate!.invoiceName, kind: rate!.kind, value: rate!.value, note: rate!.note });
+  backToInvoice(formData, { saved: await recalculated(source, period, `ลบอัตราเฉพาะบิล ${rate!.invoiceName ?? ''} แล้ว ใช้อัตราปกติ`) });
 }
 
 // ---------- period dates ----------

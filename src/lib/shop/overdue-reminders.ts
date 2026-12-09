@@ -3,7 +3,8 @@
  * For every active dealer with credit terms, the credit summary is read (Odoo open invoices, or the web
  * orders when Odoo is down) and, on milestone days, the shop is told in its inbox + LINE:
  * first day past due, 3 days before the lock, 1 day before the lock, and the day credit locks.
- * Staff get one summary card in the LINE group listing every shop in grace or locked.
+ * Staff get one summary card in the LINE group listing every shop in grace or locked, at most once per
+ * Thai day (the day of the last summary is kept in `AppSetting`).
  * A reminder of the same kind is sent at most once per Thai day per dealer, so a re-run is harmless.
  */
 import { thaiDay } from '@/lib/admin/dashboard';
@@ -12,6 +13,7 @@ import { logger } from '@/lib/logger';
 import { formatAmount } from '@/lib/money';
 import { notifyDealer, notifyStaffGroup } from '@/lib/notify';
 import { listNotifications } from '@/lib/notify/repo';
+import { getSetting, putSetting } from '@/lib/settings/repo';
 import { addDays, daysBetween, overdueGraceMessage, overdueLockMessage, thaiDate, type OverdueSummary } from './credit';
 import { getCreditSummary } from './credit-line';
 
@@ -54,8 +56,30 @@ async function alreadySent(dealerId: string, kind: ReminderKind, today: string):
   return recent.some((n) => n.type === `credit.${kind}` && thaiDay(n.createdAt) === today);
 }
 
+/** `AppSetting` key holding the Thai day the staff summary was last posted. */
+export const STAFF_SUMMARY_SETTING_KEY = 'overdue-staff-summary';
+
+type StaffSummaryMark = { day: string };
+
 /**
- * Reads every active credit dealer, sends the milestone reminder due today, and posts one summary to the
+ * Posts the staff summary unless one already went out `today`. The day is claimed before the push so two
+ * overlapping cron runs do not both post, and released again when LINE did not take the message so the
+ * next run retries. Never throws: when the mark cannot be read the summary is skipped rather than repeated.
+ */
+async function postStaffSummaryOnce(today: string, card: Parameters<typeof notifyStaffGroup>[0]): Promise<void> {
+  try {
+    const previous = await getSetting<StaffSummaryMark>(STAFF_SUMMARY_SETTING_KEY);
+    if (previous?.value?.day === today) return;
+    await putSetting<StaffSummaryMark>(STAFF_SUMMARY_SETTING_KEY, { day: today }, null);
+    const sent = await notifyStaffGroup(card);
+    if (!sent) await putSetting<StaffSummaryMark>(STAFF_SUMMARY_SETTING_KEY, { day: previous?.value?.day ?? '' }, null);
+  } catch (error) {
+    log.error('staff summary failed', { error });
+  }
+}
+
+/**
+ * Reads every active credit dealer, sends the milestone reminder due today, and posts one summary a day to the
  * staff group when any shop is in grace or locked. Never throws: a failing dealer is counted in `failed`.
  */
 export async function runOverdueReminders(now = Date.now()): Promise<ReminderRun> {
@@ -88,7 +112,7 @@ export async function runOverdueReminders(now = Date.now()): Promise<ReminderRun
     }
   }
   if (staffRows.length) {
-    await notifyStaffGroup({
+    await postStaffSummaryOnce(today, {
       title: 'ลูกค้าเครดิตค้างชำระ (สรุปประจำวัน)',
       body: `ล็อกเครดิตแล้ว ${run.locked} ร้าน · อยู่ในช่วงผ่อนผัน ${run.inGrace} ร้าน · โทรติดตามและลงรับชำระใน Odoo เพื่อปลดล็อก`,
       rows: staffRows.slice(0, 8).concat(staffRows.length > 8 ? [{ label: 'และอีก', value: `${staffRows.length - 8} ร้าน` }] : []),

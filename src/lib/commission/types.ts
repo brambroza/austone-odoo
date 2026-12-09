@@ -162,6 +162,13 @@ export type CommissionRate = {
   /** Set for a per-product override, which beats brand/family/group. */
   odooProductId: number | null;
   productName: string | null;
+  /**
+   * Set for a rate fixed by hand on one Odoo invoice (all its lines, or with `odooProductId` one
+   * product of it), which beats every other rate. Missing in runs calculated before such rates existed
+   * (migration 20261209120000).
+   */
+  odooInvoiceId?: number | null;
+  invoiceName?: string | null;
   kind: RateKind;
   /** Percent (0.9 = 0.9%) or baht per unit. */
   value: number;

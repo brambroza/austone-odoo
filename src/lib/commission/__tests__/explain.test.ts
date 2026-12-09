@@ -47,5 +47,7 @@ describe('lineFormula', () => {
 
   it('describes a product override', () => {
     expect(rateScope(rate({ odooProductId: 9, productName: 'ยาง A' }))).toBe('สินค้า ยาง A');
+    expect(rateScope(rate({ odooInvoiceId: 5, invoiceName: 'IV69000123' }))).toBe('อัตราเฉพาะบิล IV69000123 · ทุกสินค้าในบิล');
+    expect(rateScope(rate({ odooInvoiceId: 5, invoiceName: 'IV69000123', odooProductId: 9, productName: 'ยาง A' }))).toBe('อัตราเฉพาะบิล IV69000123 · สินค้า ยาง A');
   });
 });

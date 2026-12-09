@@ -14,7 +14,7 @@ function authorized(request: Request): boolean {
 
 /**
  * Scheduled pull of delivery/invoice/payment status from Odoo into web orders (read-only on Odoo), followed
- * by the overdue credit reminders (dealer inbox + LINE, staff group summary; at most once per kind per day).
+ * by the overdue credit reminders (dealer inbox + LINE, staff group summary; each at most once per day).
  * Call every 5–10 minutes with the secret: Vercel Cron sends GET with `Authorization: Bearer $CRON_SECRET`,
  * other schedulers (GitHub Actions) may POST.
  */

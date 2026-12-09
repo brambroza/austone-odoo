@@ -25,7 +25,11 @@ export type LineFormula = {
 };
 
 /** Which lines a rate applies to, in words. */
-export function rateScope(rate: Pick<CommissionRate, 'brand' | 'family' | 'priceGroup' | 'pricelistName' | 'odooPricelistId' | 'productName' | 'odooProductId'>): string {
+export function rateScope(rate: Pick<CommissionRate, 'brand' | 'family' | 'priceGroup' | 'pricelistName' | 'odooPricelistId' | 'productName' | 'odooProductId' | 'odooInvoiceId' | 'invoiceName'>): string {
+  if (rate.odooInvoiceId != null) {
+    const bill = `อัตราเฉพาะบิล ${rate.invoiceName ?? `#${rate.odooInvoiceId}`}`;
+    return rate.odooProductId !== null ? `${bill} · สินค้า ${rate.productName ?? `#${rate.odooProductId}`}` : `${bill} · ทุกสินค้าในบิล`;
+  }
   if (rate.odooProductId !== null) return `สินค้า ${rate.productName ?? `#${rate.odooProductId}`}`;
   const product = `${rate.brand === '*' ? 'ทุกยี่ห้อ' : rate.brand}-${rate.family === '*' ? 'ทุกกลุ่ม' : rate.family}`;
   const price = rate.odooPricelistId !== null ? `pricelist ${rate.pricelistName ?? `#${rate.odooPricelistId}`}` : rate.priceGroup === '*' ? 'ทุกกลุ่มราคา' : PRICE_GROUP_LABELS[rate.priceGroup];
@@ -39,9 +43,11 @@ export function lineFormula(line: LedgerLine, result: LineResult | undefined, ra
   if (!result.rateId) {
     return { rule: line.productId === null ? 'ไม่มีบรรทัดสินค้า' : 'ไม่พบอัตราที่ตรงกับสินค้า / pricelist นี้', steps: `${money.format(line.base)} × — = 0.00`, excluded: reason ? EXCLUDED_LABELS[reason] : undefined };
   }
-  const rule = rate
-    ? `${rateScope(rate)} · ${result.rateLabel}${rate.validFrom ? ` (เริ่ม ${rate.validFrom}${rate.validTo ? ` ถึง ${rate.validTo}` : ''})` : ''}`
-    : result.rateLabel;
+  const rule = !rate
+    ? result.rateLabel
+    : rate.odooInvoiceId != null
+      ? `${rateScope(rate)} · ${result.rateLabel}${rate.note ? ` (เหตุผล: ${rate.note})` : ''}`
+      : `${rateScope(rate)} · ${result.rateLabel}${rate.validFrom ? ` (เริ่ม ${rate.validFrom}${rate.validTo ? ` ถึง ${rate.validTo}` : ''})` : ''}`;
   const basic = rate?.kind === 'PER_UNIT' || result.rateLabel.includes('/หน่วย')
     ? `${units.format(line.qty)} หน่วย × ${result.rateLabel.replace('/หน่วย', '')}`
     : `${money.format(rate?.kind === 'PERCENT_GROSS' ? line.gross : line.base)} × ${result.rateLabel.replace(' (รวม VAT)', '%')}`;
