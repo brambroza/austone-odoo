@@ -20,7 +20,7 @@ export function ProductCard({ product, price, favorite = false }: { product: Cat
             {product.size && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-bold text-primary-ink">{product.size.label}</span>}
             <span className="text-xs text-muted-foreground">{product.brand}</span>
           </div>
-          <p className="truncate text-sm font-medium">{product.name}</p>
+          <p className="whitespace-normal break-words text-sm font-medium leading-snug">{product.name}</p>
         </Link>
         <div className="flex items-center justify-between gap-2">
           <p className="text-lg font-bold">{baht(price)} <span className="text-xs font-normal text-muted-foreground">/{product.baseUnit}{vatLabel(product) && ` · ${vatLabel(product)}`}</span></p>
